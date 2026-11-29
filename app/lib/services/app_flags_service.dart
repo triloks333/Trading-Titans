@@ -27,7 +27,14 @@ class AppFlagsService extends ChangeNotifier {
 
   /// True when wallet top-ups, the Subscribe screen and plan badges should be
   /// visible. The app is free while this is false.
-  bool get monetizationEnabled => isEnabled('monetization_enabled');
+  ///
+  /// Always false on iOS: paid plans are sold through Razorpay, and Apple
+  /// requires in-app purchase for digital goods (App Store Guideline 3.1.1), so
+  /// the iOS build stays free until StoreKit purchases are added.
+  bool get monetizationEnabled {
+    if (!kIsWeb && defaultTargetPlatform == TargetPlatform.iOS) return false;
+    return isEnabled('monetization_enabled');
+  }
 
   /// True when the US Stocks market tab should load real data instead of
   /// showing the "Coming soon" state.

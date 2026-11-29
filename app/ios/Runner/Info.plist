@@ -45,6 +45,9 @@
 	<true/>
 	<key>UIApplicationSupportsIndirectInputEvents</key>
 	<true/>
+	<!-- The app only uses standard HTTPS, so App Store Connect skips the export compliance question. -->
+	<key>ITSAppUsesNonExemptEncryption</key>
+	<false/>
 
 	<!-- Privacy Permissions for image_picker and chat attachments -->
 	<key>NSPhotoLibraryUsageDescription</key>
@@ -52,7 +55,7 @@
 	<key>NSCameraUsageDescription</key>
 	<string>Trading Titans needs access to your camera to let you take photos for your profile avatar.</string>
 	<key>NSMicrophoneUsageDescription</key>
-	<string>Trading Titans requires microphone access for audio functionality if used in chat.</string>
+	<string>Trading Titans uses the microphone only when you record a video to share in the community chat.</string>
 
 	<!-- Deep Linking and OAuth Redirects -->
 	<key>CFBundleURLTypes</key>
