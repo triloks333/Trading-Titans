@@ -16,6 +16,7 @@ import 'services/firebase_service.dart';
 import 'services/remote_config_service.dart';
 import 'services/app_flags_service.dart';
 import 'services/plan_service.dart';
+import 'services/app_store_iap_service.dart';
 import 'services/currency_service.dart';
 import 'services/supabase_service.dart';
 import 'services/churn_telemetry_service.dart';
@@ -32,6 +33,9 @@ Future<void> main() async {
   );
   await FirebaseService.instance.initialize();
   await RemoteConfigService.instance.initialize();
+  // iOS only: listen for StoreKit transactions from the first frame, so a
+  // purchase left unfinished last time (or a renewal) is verified and applied.
+  AppStoreIapService.instance.start();
   // Read the cached currency choice before the first frame, so the app never
   // renders rupees at a user who picked dollars.
   await CurrencyService.instance.loadCached();
@@ -114,6 +118,7 @@ class TradingTitansApp extends StatelessWidget {
         ChangeNotifierProvider.value(value: AppFlagsService.instance),
         ChangeNotifierProvider.value(value: CurrencyService.instance),
         ChangeNotifierProvider.value(value: PlanService.instance),
+        ChangeNotifierProvider.value(value: AppStoreIapService.instance),
       ],
       child: Consumer3<AuthService, ThemeService, CurrencyService>(
         builder: (context, auth, themeService, currency, child) {

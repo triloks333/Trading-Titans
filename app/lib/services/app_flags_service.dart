@@ -16,6 +16,7 @@ class AppFlagsService extends ChangeNotifier {
   static const Map<String, bool> _defaults = {
     'monetization_enabled': false,
     'us_stocks_enabled': false,
+    'ios_iap_enabled': false,
   };
 
   Map<String, bool> _flags = Map.of(_defaults);
@@ -28,11 +29,15 @@ class AppFlagsService extends ChangeNotifier {
   /// True when wallet top-ups, the Subscribe screen and plan badges should be
   /// visible. The app is free while this is false.
   ///
-  /// Always false on iOS: paid plans are sold through Razorpay, and Apple
-  /// requires in-app purchase for digital goods (App Store Guideline 3.1.1), so
-  /// the iOS build stays free until StoreKit purchases are added.
+  /// On iOS it also needs `ios_iap_enabled`. Apple requires in-app purchase
+  /// for digital goods (App Store Guideline 3.1.1), so iOS sells through
+  /// StoreKit ([AppStoreIapService]), never Razorpay. Keep `ios_iap_enabled`
+  /// off until Apple has approved the in-app purchase products; until then
+  /// the iOS build is free with no prices or upgrade buttons anywhere.
   bool get monetizationEnabled {
-    if (!kIsWeb && defaultTargetPlatform == TargetPlatform.iOS) return false;
+    if (!kIsWeb && defaultTargetPlatform == TargetPlatform.iOS) {
+      return isEnabled('monetization_enabled') && isEnabled('ios_iap_enabled');
+    }
     return isEnabled('monetization_enabled');
   }
 

@@ -165,17 +165,13 @@ App Store Connect → your app → **iOS App 1.0** (left sidebar):
 
 ## Before you submit: things App Review checks for this app
 
-**Paid plans (Guideline 3.1.1).** Pro, Plus Packs and Titan are sold through Razorpay. Apple
-requires in-app purchase for digital subscriptions and unlocks sold inside an iOS app, and
-also forbids buttons or links that send iOS users to buy elsewhere. The app already hides
-the Subscribe screen and the Razorpay checkout on iOS, and this change makes the
-`monetization_enabled` flag always off on iOS, so wallet top-ups, plan badges and plan
-prices never appear there even when the flag is on for Android. Keep it that way: no
-"Upgrade" buttons, prices, or links to the website's pay page in the iOS build. If you want
-iOS revenue later, add StoreKit products (the `in_app_purchase` package is already a
-dependency). Apple's multiplatform rule (3.1.3(b)) also only lets Android-bought plans unlock
-on iOS if the same items can be bought through in-app purchase, so the simplest safe path
-today is a fully free iOS app.
+**Paid plans (Guideline 3.1.1).** Apple requires in-app purchase for digital subscriptions and
+unlocks sold inside an iOS app, and forbids buttons or links that send iOS users to pay
+elsewhere. So iOS never shows Razorpay: it sells the same plans through Apple in-app
+purchase (section 10), and until those are approved and switched on it is a fully free app
+with no prices or upgrade buttons. Never add a link to the website's pay page in the iOS
+build. Apple's multiplatform rule (3.1.3(b)) is satisfied because a plan bought on Android
+or the web unlocks on iOS and the same plans can also be bought in the app.
 
 **Sign in with Apple (4.8).** The app offers Google sign-in, so Sign in with Apple must be
 offered too; it is shown on iOS. In Supabase → Authentication → Providers → Apple, add
@@ -194,6 +190,52 @@ description and screenshots.
 
 ---
 
+## 10. In-app purchases (paid plans on iOS)
+
+The products already exist in App Store Connect → your app → **Monetization**, with product IDs
+equal to the `plan_catalogue` SKUs:
+
+- Subscription group **Trading Titans Plans**: `titan_annual` ₹5,999, `titan_monthly` ₹799,
+  `pro_annual` ₹1,199, `pro_monthly` ₹149, `pro_week` ₹29.
+- Consumables: `topup_mini` ₹29, `topup_boost` ₹199, `topup_plus` ₹599, `topup_max` ₹999.
+- There is no ₹1 trial on iOS: Apple's lowest rupee price is ₹29.
+
+How a purchase works: the app opens Apple's purchase sheet, then sends the signed transaction
+to the `apple-iap-verify` edge function. That function checks Apple's signature (no Apple API
+key needed) and grants the plan or virtual cash with the same database functions Razorpay
+uses. `apple-iap-notifications` receives renewals, cancellations and refunds from Apple.
+
+To switch it on:
+
+1. **Deploy the two functions** (Windows terminal, from the repo root):
+   ```powershell
+   npx supabase functions deploy apple-iap-verify --project-ref bftvimnhpoiuoyryyiff
+   npx supabase functions deploy apple-iap-notifications --no-verify-jwt --project-ref bftvimnhpoiuoyryyiff
+   ```
+2. **Server notifications**: App Store Connect → app → **App Information** → **App Store Server
+   Notifications** → set both the Production and Sandbox URL to
+   `https://bftvimnhpoiuoyryyiff.supabase.co/functions/v1/apple-iap-notifications`, Version 2.
+3. **Review screenshot per product**: each product shows "Missing Metadata" until it has one.
+   Take a screenshot of the Subscribe screen from a TestFlight build and upload it on every
+   product's page (Review Information).
+4. **Test in TestFlight**: purchases there are free sandbox purchases. The Subscribe screen
+   only appears on iOS while the `ios_iap_enabled` flag is on, so turn it on briefly to test.
+5. **Submit**: on the version page, under **In-App Purchases and Subscriptions**, add all the
+   products, then submit the version. The first in-app purchases must be reviewed together with
+   an app version, and the flag must be on while Apple reviews it.
+6. **Turn paid plans on for iOS** in Supabase (SQL editor):
+   ```sql
+   insert into app_flags (key, enabled) values ('ios_iap_enabled', true)
+   on conflict (key) do update set enabled = true;
+   ```
+   `monetization_enabled` must also be on (it already is for Android). Turning
+   `ios_iap_enabled` off hides every price and upgrade button on iOS again.
+
+Optional: set `APPLE_IAP_SANDBOX=false` on the functions once the app is live to refuse sandbox
+purchases. Leave it unset during review, because App Review buys in the sandbox.
+
+---
+
 ## What changed in the repo
 
 - `.github/workflows/ios-release.yml`: rewritten to use fastlane with the API key. It
@@ -207,4 +249,9 @@ description and screenshots.
   entitlements wired in.
 - `Info.plist`: declares standard encryption only (skips the export compliance question);
   clearer microphone purpose string.
-- `lib/services/app_flags_service.dart`: `monetizationEnabled` is always false on iOS.
+- `lib/services/app_flags_service.dart`: on iOS `monetizationEnabled` also needs the
+  `ios_iap_enabled` flag, which defaults to off.
+- `lib/services/app_store_iap_service.dart` and the Subscribe screen: StoreKit purchases,
+  Restore purchases and Apple's renewal terms on iOS.
+- `supabase/functions/apple-iap-verify`, `apple-iap-notifications`, `_shared/apple_jws.ts`,
+  `_shared/apple_grant.ts`: server-side verification and granting.
