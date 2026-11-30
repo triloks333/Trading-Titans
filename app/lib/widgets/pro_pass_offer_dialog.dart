@@ -58,7 +58,7 @@ class ProPassOffer {
 }
 
 const _proPerks = [
-  '25 F&O trades a month instead of 3',
+  'Unlimited F&O trades (free: 3 a month)',
   'Unlimited trade autopsies and What-If',
   'Full P&L history and every chart range',
   'Unlimited price alerts and watchlists',

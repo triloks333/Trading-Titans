@@ -504,7 +504,7 @@ class _SubscribeScreenState extends State<SubscribeScreen> {
     final features = p.isWeekPass
         ? const [
             'Everything in Pro for 7 days',
-            '25 F&O trades a month instead of 3',
+            'Unlimited F&O trades (free: 3 a month)',
             'Unlimited trade autopsies and What-If',
             'Full P&L history, all chart ranges, unlimited alerts and watchlists',
             'Weekly coach report, Pro league and follow top traders',
@@ -512,7 +512,7 @@ class _SubscribeScreenState extends State<SubscribeScreen> {
         : p.isSubscription
             ? [
                 if (titan) 'Twice-weekly live 1-on-1 mentorship with founders (Wed & Sat)',
-                titan ? 'Unlimited F&O trades' : '25 F&O trades a month (free: 3)',
+                titan ? 'Unlimited F&O trades' : 'Unlimited F&O trades (free: 3 a month)',
                 if (titan) 'Options strategy builder with payoff chart and one-tap basket orders',
                 if (titan) 'Greeks and "what if NIFTY moves" risk panel',
                 'Unlimited trade autopsies and What-If simulations',

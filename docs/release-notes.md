@@ -11,6 +11,19 @@ entry here, at the top, before arming.
 
 ---
 
+## 2.0.7 (versionCode 67)
+
+Pro now has unlimited F&O trades (was 25 a month); free stays at 3, Titan unchanged. Server limit changed in plan_limit() (migration 20261130090000) and place-order's refusal text; app plan cards and the Pro pass pop-up say "Unlimited F&O trades". Built from test-apk (2.0.6) + this change.
+
+### Play Store "What's new" (paste this)
+
+```
+• Pro members now get unlimited F&O trades every month
+• Small fixes and improvements
+```
+
+---
+
 ## 2.0.6 (versionCode 66)
 
 Paid features (plan limits, F&O monthly allowance, 7-day Pro pass, ₹1 Pro week welcome offer, options strategy builder with payoff/Greeks/risk, weekly coach report, Pro League, paid challenges, following traders), batched price feed over Realtime, guest sign-in fixes (Start opens sign-up, no hidden guest; one-time sign-out for everyone), checkout without the phone sheet. Built from the test-apk branch (paidmoderations + faster-prices + plan-features-full + claude/project-thread-0vkved).
