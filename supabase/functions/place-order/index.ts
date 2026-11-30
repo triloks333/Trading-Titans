@@ -145,7 +145,7 @@ serve(async (req) => {
     }
 
     // --- F&O plan allowance -------------------------------------------------
-    // Opening F&O orders are metered per calendar month (IST): free 3, Pro 25,
+    // Opening F&O orders are metered per calendar month (IST): free 3, Pro and
     // Titan unlimited. The numbers live in public.plan_limit(); this only asks.
     // Exit orders are never metered or blocked, so nobody is trapped in a position.
     // Off entirely while app_flags.monetization_enabled is false (user_limit
@@ -156,7 +156,7 @@ serve(async (req) => {
       try {
         const { data: use, error: useErr } = await supabase.rpc("consume_feature", { p_user: userId, p_feature: "fo_trades_month", p_ref: null });
         if (!useErr && use && use.allowed === false) {
-          const next = use.tier === "pro" ? "Titan for unlimited" : "Pro for 25 a month or Titan for unlimited";
+          const next = "Pro or Titan for unlimited F&O trades";
           return json({
             error: `You've used all ${use.limit} F&O trades on your ${String(use.tier).toUpperCase()} plan this month. Upgrade to ${next}. You can still exit your open positions.`,
             code: "plan_limit",

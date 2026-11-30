@@ -90,7 +90,8 @@ Future<void> showUpgradeSheet(
 Future<bool> handlePlanLimitError(BuildContext context, Object error, {String source = 'unknown'}) async {
   final e = PlanLimitException.from(error);
   if (e == null) return false;
-  final needsTitan = e.feature == PlanFeature.foTrades && PlanService.instance.tier == 'pro';
+  // Pro and Titan both have unlimited F&O trades, so no F&O refusal needs Titan.
+  const needsTitan = false;
   await showUpgradeSheet(context, title: 'Plan limit reached', message: e.message, needsTitan: needsTitan, source: source);
   return true;
 }
