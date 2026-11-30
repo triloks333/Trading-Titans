@@ -19,6 +19,7 @@ import 'services/plan_service.dart';
 import 'services/currency_service.dart';
 import 'services/supabase_service.dart';
 import 'services/churn_telemetry_service.dart';
+import 'services/pending_checkout.dart';
 import 'screens/auth/onboarding_screen.dart';
 import 'screens/main/convert_account_screen.dart';
 import 'package:firebase_analytics/firebase_analytics.dart';
@@ -62,6 +63,8 @@ Future<void> _refreshSessionState() async {
   await PlanService.instance.refresh();
   await SupabaseService().touchLoginStreak();
   await SupabaseService().recordPlatform(platformTag());
+  // A Razorpay checkout whose result was lost when Android restarted the app.
+  await PendingCheckout.recover();
 }
 
 /// The platform name for `record_platform`.
