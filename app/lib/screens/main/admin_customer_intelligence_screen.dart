@@ -823,6 +823,9 @@ class _OverviewTabState extends State<_OverviewTab> {
             ('Checkout started', cs, AppColors.blue),
             ('Purchase succeeded', ps, AppColors.bull),
             ('Purchase failed', pf, AppColors.bear),
+            // Server truth from payment_orders: counts payments the app never
+            // reported (app restarted mid-UPI, old builds, browser checkout).
+            ('Paid · server', _num(o?['payments_paid_30d']), AppColors.bull),
           ])
             Padding(
               padding: const EdgeInsets.only(bottom: 10),

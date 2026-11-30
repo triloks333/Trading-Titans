@@ -21,6 +21,7 @@ import '../../services/theme_service.dart';
 import '../../widgets/auth_kit.dart';
 import '../../widgets/empty_state.dart';
 import '../../widgets/error_state.dart';
+import '../../services/pending_checkout.dart';
 import '../../services/churn_telemetry_service.dart';
 
 /// Plans and top-ups, presented with a clean segmented view.
@@ -787,6 +788,8 @@ class _SubscribeScreenState extends State<SubscribeScreen> {
           options['subscription_id'] = session.subscriptionId;
         }
 
+        // Survives Android restarting the app while the UPI app is in front.
+        await PendingCheckout.save(session);
         _razorpay!.open(options);
         return;
       }
@@ -826,6 +829,7 @@ class _SubscribeScreenState extends State<SubscribeScreen> {
   Future<void> _handlePaymentSuccess(PaymentSuccessResponse response) async {
     final session = _activeSession;
     final product = _activeProduct;
+    PendingCheckout.clear();
     ChurnTelemetryService.instance.recordPaywallStep('purchase_success', sku: product?.sku);
     if (!mounted) return;
 
@@ -885,6 +889,7 @@ class _SubscribeScreenState extends State<SubscribeScreen> {
   }
 
   void _handlePaymentError(PaymentFailureResponse response) {
+    PendingCheckout.clear();
     ChurnTelemetryService.instance.recordPaywallStep('purchase_failed', sku: _activeProduct?.sku, code: response.code);
     ChurnTelemetryService.instance.recordActionError('payment_failed');
     if (!mounted) return;
