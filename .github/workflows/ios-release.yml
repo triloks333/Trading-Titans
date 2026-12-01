@@ -32,6 +32,12 @@ on:
   push:
     tags:
       - 'v*.*.*'
+    # Lets a branch start a build by changing this one file (workflow_dispatch
+    # only works once the workflow is on the default branch).
+    branches:
+      - 'claude/**'
+    paths:
+      - 'app/ios/release-trigger.txt'
 
 concurrency:
   group: ios-build-${{ github.ref }}
