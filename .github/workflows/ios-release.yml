@@ -105,7 +105,14 @@ jobs:
             # (altool) rejects a key file that has them.
             printf '%s\n' "$ASC_KEY" | tr -d '\r' | base64 > "$RUNNER_TEMP/asc_key.b64"
           else
-            printf '%s' "$ASC_KEY" | tr -d '\r\n ' | base64 --decode | tr -d '\r' | base64 > "$RUNNER_TEMP/asc_key.b64"
+            body=$(printf '%s' "$ASC_KEY" | tr -d '\r\n ')
+            if printf '%s' "$body" | base64 --decode 2>/dev/null | head -c 10 | grep -q -- "-----BEGIN"; then
+              # base64 of the whole .p8 file
+              printf '%s' "$body" | base64 --decode | tr -d '\r' | base64 > "$RUNNER_TEMP/asc_key.b64"
+            else
+              # only the key body was pasted, without the BEGIN/END lines
+              { echo "-----BEGIN PRIVATE KEY-----"; printf '%s\n' "$body" | fold -w 64; echo "-----END PRIVATE KEY-----"; } | base64 > "$RUNNER_TEMP/asc_key.b64"
+            fi
           fi
           echo "ASC_KEY_CONTENT=$(cat "$RUNNER_TEMP/asc_key.b64" | tr -d '\n')" >> "$GITHUB_ENV"
           echo "::add-mask::$(cat "$RUNNER_TEMP/asc_key.b64" | tr -d '\n')"
