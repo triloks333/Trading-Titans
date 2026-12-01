@@ -61,7 +61,7 @@ mkdir -p ~/ios-signing && cd ~/ios-signing
 
 # 1. Private key + certificate request
 openssl genrsa -out ios_distribution.key 2048
-openssl req -new -key ios_distribution.key -out ios_distribution.csr \
+MSYS_NO_PATHCONV=1 openssl req -new -key ios_distribution.key -out ios_distribution.csr \
   -subj "/emailAddress=YOUR_APPLE_ID_EMAIL/CN=Kashivwealth Management LLP/C=IN"
 ```
 
