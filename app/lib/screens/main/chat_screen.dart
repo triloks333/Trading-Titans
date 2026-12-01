@@ -814,6 +814,27 @@ class _ChatScreenState extends State<ChatScreen> {
                       : 'That report could not be sent.');
                 },
               ),
+            if (!isMine && !message.authorIsAdmin)
+              ListTile(
+                leading: Icon(Icons.block_rounded, color: AppColors.bear),
+                title: Text('Block ${message.authorName ?? 'this user'}',
+                    style:
+                        GoogleFonts.ibmPlexSans(fontSize: 15, color: AppColors.ink)),
+                subtitle: Text(
+                    "You won't see their messages. We'll also review them.",
+                    style: GoogleFonts.ibmPlexSans(
+                        fontSize: 12, color: AppColors.ink4)),
+                onTap: () async {
+                  Navigator.pop(sheet);
+                  await ChatService.instance
+                      .blockUser(message.userId, fromMessageId: message.id);
+                  if (!mounted) return;
+                  setState(() => _messages = _messages
+                      .where((m) => m.userId != message.userId)
+                      .toList());
+                  _tell('Blocked. Their messages are hidden for you.');
+                },
+              ),
             if (isAdmin) ...[
               ListTile(
                 leading: Icon(Icons.delete_outline, color: AppColors.bear),
