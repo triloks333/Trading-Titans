@@ -1,4 +1,5 @@
-import 'package:flutter/foundation.dart' show kIsWeb;
+import 'package:flutter/foundation.dart'
+    show TargetPlatform, defaultTargetPlatform, kIsWeb;
 
 /// Centralized, named constants for the app. Anything that was previously a
 /// "magic number" sprinkled across the codebase should live here so values are
@@ -79,6 +80,17 @@ class AppConstants {
   /// without a release; a rating link never needs to.
   static const String playStoreUrl =
       'https://play.google.com/store/apps/details?id=com.kwm.tradingtitans';
+
+  /// App Store listing for the iOS app (App Store Connect Apple ID 6840971499).
+  static const String appStoreUrl = 'https://apps.apple.com/app/id6840971499';
+
+  /// This device's own store listing. iOS never links to the Play Store.
+  static String get storeUrl =>
+      isIOSDevice ? appStoreUrl : playStoreUrl;
+
+  /// True on the iOS app. Safe on web, unlike `dart:io` Platform.
+  static bool get isIOSDevice =>
+      !kIsWeb && defaultTargetPlatform == TargetPlatform.iOS;
 
   /// Login streak at which the app first asks for a rating. A second day back
   /// is the earliest point a user has enough of an opinion to give one.

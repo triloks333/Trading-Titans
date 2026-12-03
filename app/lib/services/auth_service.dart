@@ -175,6 +175,35 @@ Version? _tryParseConfigVersion(String? raw) {
   }
 }
 
+/// Keys in `app_config` that describe one store's release. Android (Play
+/// Store) uses them as-is; iOS reads its own `ios_`-prefixed copies so a newer
+/// Play Store release never prompts iPhone users to update or sends them to
+/// the Play Store.
+const List<String> kStoreScopedConfigKeys = [
+  'min_supported_version',
+  'latest_version',
+  'latest_version_notes',
+  'update_url',
+];
+
+/// Returns [config] as seen by one platform. For iOS, each store-scoped key is
+/// replaced by its `ios_` value, or removed when there is none, which turns
+/// the update prompts off on iOS until `ios_*` keys are set. Other keys, such
+/// as `maintenance_mode`, are shared.
+Map<String, String> scopeConfigToPlatform(
+  Map<String, String> config, {
+  required bool isIOS,
+}) {
+  if (!isIOS) return config;
+  final scoped = Map<String, String>.of(config);
+  for (final key in kStoreScopedConfigKeys) {
+    scoped.remove(key);
+    final iosValue = config['ios_$key'];
+    if (iosValue != null) scoped[key] = iosValue;
+  }
+  return scoped;
+}
+
 /// Pure evaluation of the remote `app_config` map.
 ///
 /// No I/O, no `notifyListeners`, deterministic from its arguments. All gating
@@ -371,9 +400,12 @@ class AuthService extends ChangeNotifier {
   /// can apply their own fail-open vs. retain-last-known policy.
   Future<EvaluationResult> _fetchAndEvaluate() async {
     final localVersion = await _readLocalVersion();
-    final config = await _supabase
-        .getAppVersionConfig()
-        .timeout(const Duration(seconds: 10));
+    final config = scopeConfigToPlatform(
+      await _supabase
+          .getAppVersionConfig()
+          .timeout(const Duration(seconds: 10)),
+      isIOS: AppConstants.isIOSDevice,
+    );
     // Must be set before the snooze is read: the key is scoped to this version.
     _latestVersion = config['latest_version'] ?? '';
     final dismissedTs = await _readDismissedTimestamp();

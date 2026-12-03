@@ -173,8 +173,10 @@ class ChatService {
       final rows = await query
           .order('created_at', ascending: false)
           .limit(pageSize);
+      final blocked = await blockedUserIds();
       final list = (rows as List)
           .map((r) => ChatMessage.fromRow(Map<String, dynamic>.from(r as Map)))
+          .where((m) => !blocked.contains(m.userId))
           .toList();
       // Oldest first, which is the order the list renders in.
       return list.reversed.toList();
@@ -191,7 +193,9 @@ class ChatService {
       final row =
           await _db.from(_view).select(_columns).eq('id', id).maybeSingle();
       if (row == null) return null;
-      return ChatMessage.fromRow(Map<String, dynamic>.from(row as Map));
+      final message = ChatMessage.fromRow(Map<String, dynamic>.from(row as Map));
+      if (await isBlocked(message.userId)) return null;
+      return message;
     } catch (e) {
       debugPrint('ChatService.fetchOne failed: $e');
       return null;
@@ -317,6 +321,49 @@ class ChatService {
       debugPrint('ChatService.mediaUrl failed: $e');
       return null;
     }
+  }
+
+  // ── Blocking ───────────────────────────────────────────────────────────────
+  // App Store Guideline 1.2: users must be able to block abusive users. A block
+  // hides that person's messages on this device and files a report on the
+  // message it was made from, so moderators hear about it.
+
+  static const String _kBlockedPref = 'chat_blocked_user_ids';
+  Set<String>? _blocked;
+
+  Future<Set<String>> blockedUserIds() async {
+    if (_blocked != null) return _blocked!;
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      _blocked = (prefs.getStringList(_kBlockedPref) ?? const []).toSet();
+    } catch (_) {
+      _blocked = <String>{};
+    }
+    return _blocked!;
+  }
+
+  Future<bool> isBlocked(String userId) async =>
+      (await blockedUserIds()).contains(userId);
+
+  Future<void> blockUser(String userId, {String? fromMessageId}) async {
+    final set = await blockedUserIds();
+    set.add(userId);
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setStringList(_kBlockedPref, set.toList());
+    } catch (_) {}
+    if (fromMessageId != null) {
+      unawaited(report(fromMessageId, reason: 'User blocked this author'));
+    }
+  }
+
+  Future<void> unblockUser(String userId) async {
+    final set = await blockedUserIds();
+    set.remove(userId);
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setStringList(_kBlockedPref, set.toList());
+    } catch (_) {}
   }
 
   Future<bool> report(String messageId, {String? reason}) async {

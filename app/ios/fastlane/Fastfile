@@ -1,0 +1,104 @@
+# Builds, signs and uploads the iOS app with no Mac of your own.
+# Runs on GitHub Actions (.github/workflows/ios-release.yml). Every credential
+# comes from environment variables that the workflow fills from GitHub secrets.
+# Setup guide: docs/ios-release-without-mac.md
+default_platform(:ios)
+
+APP_ID = ENV.fetch("IOS_BUNDLE_ID", "com.kwm.tradingtitans")
+KEYCHAIN = "fastlane_tmp_keychain"
+
+platform :ios do
+  private_lane :asc_api_key do
+    app_store_connect_api_key(
+      key_id: ENV.fetch("ASC_KEY_ID"),
+      issuer_id: ENV.fetch("ASC_ISSUER_ID"),
+      key_content: ENV.fetch("ASC_KEY_CONTENT"),
+      is_key_content_base64: ENV["ASC_KEY_IS_BASE64"] == "true",
+      in_house: false
+    )
+  end
+
+  # Picks a build number App Store Connect has not seen yet: the pubspec
+  # number, or one more than the latest TestFlight build, whichever is higher.
+  private_lane :next_build_number do |options|
+    pubspec = File.read("../../pubspec.yaml")[/^version:\s*[^+\s]+\+(\d+)/, 1].to_i
+    latest = begin
+      latest_testflight_build_number(
+        api_key: options[:api_key],
+        app_identifier: APP_ID,
+        initial_build_number: 0
+      ).to_i
+    rescue => e
+      UI.important("Could not read TestFlight build numbers (#{e.message}); using pubspec.")
+      0
+    end
+    [pubspec, latest + 1].max
+  end
+
+  desc "Build a signed App Store IPA. Pass upload:true to send it to TestFlight."
+  lane :release do |options|
+    api_key = asc_api_key
+    team_id = ENV.fetch("APPLE_TEAM_ID")
+
+    # 1. Signing: a temporary keychain holding the distribution certificate.
+    setup_ci
+    import_certificate(
+      certificate_path: ENV.fetch("DIST_CERT_PATH"),
+      certificate_password: ENV.fetch("DIST_CERT_PASSWORD", ""),
+      keychain_name: KEYCHAIN,
+      keychain_password: ""
+    )
+
+    # 2. App Store provisioning profile: downloaded, or created when missing,
+    #    through the App Store Connect API. No profile file to manage by hand.
+    get_provisioning_profile(
+      api_key: api_key,
+      app_identifier: APP_ID,
+      team_id: team_id,
+      force: ENV["REGENERATE_PROFILE"] == "true"
+    )
+    profile_name = lane_context[SharedValues::SIGH_NAME]
+
+    update_code_signing_settings(
+      path: "Runner.xcodeproj",
+      use_automatic_signing: false,
+      team_id: team_id,
+      targets: ["Runner"],
+      build_configurations: ["Release"],
+      code_sign_identity: "Apple Distribution",
+      profile_name: profile_name,
+      bundle_identifier: APP_ID
+    )
+
+    # 3. Compile the Flutter app with a build number TestFlight will accept.
+    requested = ENV["BUILD_NUMBER"].to_s.strip
+    build_number = requested.empty? ? next_build_number(api_key: api_key) : requested.to_i
+    UI.message("Using build number #{build_number}")
+    sh("cd ../.. && flutter build ios --release --no-codesign --build-number=#{build_number}")
+
+    # 4. Archive and export the App Store IPA.
+    build_app(
+      workspace: "Runner.xcworkspace",
+      scheme: "Runner",
+      configuration: "Release",
+      export_method: "app-store",
+      export_team_id: team_id,
+      export_options: {
+        provisioningProfiles: { APP_ID => profile_name },
+        uploadSymbols: true
+      },
+      output_directory: "../build/ios/ipa",
+      output_name: "TradingTitans.ipa",
+      clean: true
+    )
+
+    # 5. Upload to TestFlight. Apple then processes the build for 10-30 minutes.
+    if [true, "true"].include?(options[:upload])
+      upload_to_testflight(
+        api_key: api_key,
+        ipa: "../build/ios/ipa/TradingTitans.ipa",
+        skip_waiting_for_build_processing: true
+      )
+    end
+  end
+end

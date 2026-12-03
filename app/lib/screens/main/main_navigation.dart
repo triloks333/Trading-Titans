@@ -198,7 +198,7 @@ class _MainNavigationState extends State<MainNavigation> {
       context: context,
       barrierDismissible: false,
       builder: (dialogCtx) => RateAppDialog(
-        storeUrl: AppConstants.playStoreUrl,
+        storeUrl: AppConstants.storeUrl,
         onRateNow: RatePrompt.markRated,
         onRemindLater: RatePrompt.snooze,
       ),

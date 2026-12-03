@@ -1,16 +1,43 @@
-name: iOS Build & TestFlight Deployment
+name: iOS Build & TestFlight
+
+# Builds a signed App Store IPA on a GitHub macOS runner and uploads it to
+# TestFlight. No Mac needed. Setup guide: docs/ios-release-without-mac.md
+#
+# Required repository secrets:
+#   APP_STORE_CONNECT_KEY_ID       Key ID of the App Store Connect API key
+#   APP_STORE_CONNECT_ISSUER_ID    Issuer ID shown above the keys list
+#   APP_STORE_CONNECT_API_KEY      Contents of the AuthKey_XXXX.p8 file (raw text or base64)
+#   APPLE_TEAM_ID                  10-character Team ID from developer.apple.com/account
+#   APPLE_CERTIFICATE_BASE64       Apple Distribution certificate (.p12), base64 encoded
+#   APPLE_CERTIFICATE_PASSWORD     Password chosen when exporting the .p12
 
 on:
   workflow_dispatch:
     inputs:
       upload_to_testflight:
-        description: 'Upload build to Apple TestFlight?'
+        description: 'Upload the build to TestFlight'
         required: true
         type: boolean
         default: true
+      build_number:
+        description: 'Build number override (leave empty to pick the next free one)'
+        required: false
+        type: string
+        default: ''
+      regenerate_profile:
+        description: 'Recreate the App Store provisioning profile (use after changing capabilities)'
+        required: false
+        type: boolean
+        default: false
   push:
     tags:
       - 'v*.*.*'
+    # Lets a branch start a build by changing this one file (workflow_dispatch
+    # only works once the workflow is on the default branch).
+    branches:
+      - 'claude/**'
+    paths:
+      - 'app/ios/release-trigger.txt'
 
 concurrency:
   group: ios-build-${{ github.ref }}
@@ -18,9 +45,11 @@ concurrency:
 
 jobs:
   build-and-deploy-ios:
-    name: Build iOS IPA & Publish
-    runs-on: macos-14
-    timeout-minutes: 45
+    name: Build iOS IPA & upload
+    # Apple requires apps to be built with a current Xcode / iOS SDK.
+    # setup-xcode below picks the newest stable Xcode on the image.
+    runs-on: macos-15
+    timeout-minutes: 60
 
     defaults:
       run:
@@ -30,91 +59,93 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
+      - name: Select latest stable Xcode
+        uses: maxim-lobanov/setup-xcode@v1
+        with:
+          xcode-version: latest-stable
+
       - name: Set up Flutter
         uses: subosito/flutter-action@v2
         with:
           channel: stable
           cache: true
 
-      - name: Install dependencies
+      - name: Set up Ruby and fastlane
+        uses: ruby/setup-ruby@v1
+        with:
+          ruby-version: '3.3'
+          bundler-cache: true
+          working-directory: app/ios
+
+      - name: Check required secrets
+        env:
+          ASC_KEY_ID: ${{ secrets.APP_STORE_CONNECT_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
+          ASC_KEY: ${{ secrets.APP_STORE_CONNECT_API_KEY }}
+          TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          CERT_B64: ${{ secrets.APPLE_CERTIFICATE_BASE64 }}
+        run: |
+          missing=0
+          for name in ASC_KEY_ID ASC_ISSUER_ID ASC_KEY TEAM_ID CERT_B64; do
+            if [ -z "${!name}" ]; then echo "::error::Secret for $name is not set. See docs/ios-release-without-mac.md"; missing=1; fi
+          done
+          exit $missing
+
+      - name: Install Dart packages
         run: flutter pub get
 
-      - name: Install Apple Certificate and Provisioning Profile
+      - name: Write signing files
         env:
-          BUILD_CERTIFICATE_BASE64: ${{ secrets.APPLE_CERTIFICATE_BASE64 }}
-          P12_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
-          BUILD_PROVISION_PROFILE_BASE64: ${{ secrets.APPLE_PROVISIONING_PROFILE_BASE64 }}
-          KEYCHAIN_PASSWORD: ${{ secrets.KEYCHAIN_PASSWORD || 'tradingtitans_ci' }}
+          ASC_KEY: ${{ secrets.APP_STORE_CONNECT_API_KEY }}
+          CERT_B64: ${{ secrets.APPLE_CERTIFICATE_BASE64 }}
         run: |
-          # Create temporary paths
-          CERTIFICATE_PATH=$RUNNER_TEMP/build_certificate.p12
-          PP_PATH=$RUNNER_TEMP/build_pp.mobileprovision
-          KEYCHAIN_PATH=$RUNNER_TEMP/app-signing.keychain-db
+          # The .p8 key may be pasted as raw text or as base64.
+          if printf '%s' "$ASC_KEY" | grep -q "BEGIN PRIVATE KEY"; then
+            # Notepad on Windows adds CRLF line ends; Apple's upload tool
+            # (altool) rejects a key file that has them.
+            printf '%s\n' "$ASC_KEY" | tr -d '\r' | base64 > "$RUNNER_TEMP/asc_key.b64"
+          else
+            body=$(printf '%s' "$ASC_KEY" | tr -d '\r\n ')
+            if printf '%s' "$body" | base64 --decode 2>/dev/null | head -c 10 | grep -q -- "-----BEGIN"; then
+              # base64 of the whole .p8 file
+              printf '%s' "$body" | base64 --decode | tr -d '\r' | base64 > "$RUNNER_TEMP/asc_key.b64"
+            else
+              # only the key body was pasted, without the BEGIN/END lines
+              { echo "-----BEGIN PRIVATE KEY-----"; printf '%s\n' "$body" | fold -w 64; echo "-----END PRIVATE KEY-----"; } | base64 > "$RUNNER_TEMP/asc_key.b64"
+            fi
+          fi
+          echo "ASC_KEY_CONTENT=$(cat "$RUNNER_TEMP/asc_key.b64" | tr -d '\n')" >> "$GITHUB_ENV"
+          echo "::add-mask::$(cat "$RUNNER_TEMP/asc_key.b64" | tr -d '\n')"
+          printf '%s' "$CERT_B64" | tr -d '\r\n ' | base64 --decode > "$RUNNER_TEMP/dist_cert.p12"
+          echo "DIST_CERT_PATH=$RUNNER_TEMP/dist_cert.p12" >> "$GITHUB_ENV"
 
-          # Decode base64 secrets to files
-          echo -n "$BUILD_CERTIFICATE_BASE64" | base64 --decode -o $CERTIFICATE_PATH
-          echo -n "$BUILD_PROVISION_PROFILE_BASE64" | base64 --decode -o $PP_PATH
-
-          # Create temporary keychain
-          security create-keychain -p "$KEYCHAIN_PASSWORD" $KEYCHAIN_PATH
-          security set-keychain-settings -lut 21600 $KEYCHAIN_PATH
-          security unlock-keychain -p "$KEYCHAIN_PASSWORD" $KEYCHAIN_PATH
-
-          # Import certificate to keychain
-          security import $CERTIFICATE_PATH -P "$P12_PASSWORD" -A -t cert -f pkcs12 -k $KEYCHAIN_PATH
-          security set-key-partition-list -S apple-tool:,apple: -s -k "$KEYCHAIN_PASSWORD" $KEYCHAIN_PATH
-          security list-keychain -d user -s $KEYCHAIN_PATH
-
-          # Install provisioning profile
-          mkdir -p ~/Library/MobileDevice/Provisioning\ Profiles
-          cp $PP_PATH ~/Library/MobileDevice/Provisioning\ Profiles/
-
-      - name: Generate ExportOptions.plist
+      - name: Build (and upload) with fastlane
+        working-directory: app/ios
         env:
-          TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
-        run: |
-          cat <<EOF > ios/ExportOptions.plist
-          <?xml version="1.0" encoding="UTF-8"?>
-          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-          <plist version="1.0">
-          <dict>
-            <key>destination</key>
-            <string>export</string>
-            <key>method</key>
-            <string>app-store</string>
-            <key>signingStyle</key>
-            <string>automatic</string>
-            <key>teamID</key>
-            <string>${TEAM_ID}</string>
-            <key>uploadSymbols</key>
-            <true/>
-            <key>uploadBitcode</key>
-            <false/>
-          </dict>
-          </plist>
-          EOF
+          ASC_KEY_ID: ${{ secrets.APP_STORE_CONNECT_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
+          ASC_KEY_IS_BASE64: 'true'
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          DIST_CERT_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          BUILD_NUMBER: ${{ github.event.inputs.build_number }}
+          REGENERATE_PROFILE: ${{ github.event.inputs.regenerate_profile || 'false' }}
+          UPLOAD: ${{ github.event_name == 'push' || github.event.inputs.upload_to_testflight == 'true' }}
+          # Hosted macOS runners are sometimes slow to answer
+          # `xcodebuild -showBuildSettings`; fastlane's default 3s base timeout
+          # failed a build on 3 Dec 2026.
+          FASTLANE_XCODEBUILD_SETTINGS_TIMEOUT: '60'
+          FASTLANE_XCODEBUILD_SETTINGS_RETRIES: '6'
+        run: bundle exec fastlane ios release upload:$UPLOAD
 
-      - name: Build iOS IPA
-        run: |
-          flutter build ipa --release --export-options-plist=ios/ExportOptions.plist
-
-      - name: Upload IPA as GitHub Artifact
+      - name: Upload IPA as GitHub artifact
+        if: always()
         uses: actions/upload-artifact@v4
         with:
           name: trading-titans-ios-ipa
           path: app/build/ios/ipa/*.ipa
+          if-no-files-found: ignore
           retention-days: 14
 
-      - name: Upload to Apple TestFlight
-        if: ${{ github.event_name == 'push' || github.event.inputs.upload_to_testflight == 'true' }}
-        env:
-          APP_STORE_CONNECT_API_KEY: ${{ secrets.APP_STORE_CONNECT_API_KEY }}
-          APP_STORE_CONNECT_KEY_ID: ${{ secrets.APP_STORE_CONNECT_KEY_ID }}
-          APP_STORE_CONNECT_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
-        run: |
-          mkdir -p ~/.appstoreconnect/private_keys
-          echo "$APP_STORE_CONNECT_API_KEY" > ~/.appstoreconnect/private_keys/AuthKey_${APP_STORE_CONNECT_KEY_ID}.p8
-          
-          IPA_PATH=$(find build/ios/ipa -name "*.ipa" | head -n 1)
-          echo "Uploading $IPA_PATH to Apple App Store Connect / TestFlight..."
-          xcrun altool --upload-app --type ios --file "$IPA_PATH" --apiKey "$APP_STORE_CONNECT_KEY_ID" --apiIssuer "$APP_STORE_CONNECT_ISSUER_ID"
+      - name: Remove signing files
+        if: always()
+        run: rm -f "$RUNNER_TEMP/dist_cert.p12" "$RUNNER_TEMP/asc_key.b64"

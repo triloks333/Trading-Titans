@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io' show Platform;
 
 import 'package:flutter/foundation.dart' show kIsWeb;
@@ -9,11 +10,13 @@ import 'package:google_fonts/google_fonts.dart';
 import 'package:razorpay_flutter/razorpay_flutter.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:url_launcher/url_launcher.dart';
+import 'package:in_app_purchase/in_app_purchase.dart' show ProductDetails;
 import '../../core/theme.dart';
 import '../../core/currency.dart';
 import '../../core/money.dart';
 import '../../services/auth_service.dart';
 import '../../services/app_flags_service.dart';
+import '../../services/app_store_iap_service.dart';
 import '../../services/currency_service.dart';
 import '../../services/plan_service.dart';
 import '../../services/supabase_service.dart';
@@ -22,6 +25,8 @@ import '../../widgets/auth_kit.dart';
 import '../../widgets/empty_state.dart';
 import '../../widgets/error_state.dart';
 import '../../services/churn_telemetry_service.dart';
+import '../../core/legal.dart';
+import '../../widgets/legal_sheet.dart';
 
 /// Plans and top-ups, presented with a clean segmented view.
 ///
@@ -62,6 +67,12 @@ class _SubscribeScreenState extends State<SubscribeScreen> {
   PlanOption? _activeProduct;
   String? _savedPhone;
 
+  /// iOS sells through Apple in-app purchase instead of Razorpay
+  /// (Guideline 3.1.1): StoreKit prices, Apple's purchase sheet, a Restore
+  /// button, and no Razorpay, sale or discount surfaces.
+  static bool get _appStore => AppStoreIapService.isSupported;
+  StreamSubscription<IapEvent>? _iapEvents;
+
   /// Open downshift offers by SKU (from intel_my_offers / intel_request_offer).
   final Map<String, Map<String, dynamic>> _offers = {};
   String? _lastViewedSku;
@@ -78,9 +89,15 @@ class _SubscribeScreenState extends State<SubscribeScreen> {
     super.initState();
     _selectedTab = widget.initialTabIndex.clamp(0, 1);
     _plans = widget.catalogue != null ? Future.value(widget.catalogue!) : (SupabaseService().getPlanCatalogue()..ignore());
-    _initRazorpay();
-    _loadSavedPhone();
-    _loadOffers();
+    if (_appStore) {
+      final iap = AppStoreIapService.instance;
+      iap.loadProducts();
+      _iapEvents = iap.events.listen(_onIapEvent);
+    } else {
+      _initRazorpay();
+      _loadSavedPhone();
+      _loadOffers();
+    }
   }
 
   Future<void> _loadOffers() async {
@@ -177,6 +194,7 @@ class _SubscribeScreenState extends State<SubscribeScreen> {
 
   @override
   void dispose() {
+    _iapEvents?.cancel();
     try {
       _razorpay?.clear();
     } catch (_) {}
@@ -188,9 +206,10 @@ class _SubscribeScreenState extends State<SubscribeScreen> {
     final plan = context.watch<PlanService>();
     final billing = context.watch<CurrencyService>().billingCurrency;
 
-    // Defence in depth: hidden when monetisation is off, and on iOS, where Apple
-    // requires StoreKit for digital goods (Guideline 3.1.1).
-    if (!context.watch<AppFlagsService>().monetizationEnabled || (!kIsWeb && Platform.isIOS)) {
+    // Defence in depth: hidden when monetisation is off. On iOS that also
+    // needs the ios_iap_enabled flag (see AppFlagsService.monetizationEnabled).
+    final iap = _appStore ? context.watch<AppStoreIapService>() : null;
+    if (!context.watch<AppFlagsService>().monetizationEnabled) {
       return Scaffold(
         body: SafeArea(
           child: Column(children: [
@@ -226,7 +245,14 @@ class _SubscribeScreenState extends State<SubscribeScreen> {
                     }),
                   );
                 }
-                final all = snapshot.data ?? const <PlanOption>[];
+                // On iOS, only what the App Store actually sells: a SKU Apple has
+                // not approved (or has no price tier for) is left out.
+                final all = (snapshot.data ?? const <PlanOption>[])
+                    .where((p) => iap == null || iap.products.containsKey(p.sku))
+                    .toList();
+                if (iap != null && iap.loading && all.isEmpty) {
+                  return const Center(child: CircularProgressIndicator());
+                }
                 final hasAnnual = all.any((p) => p.isSubscription && p.billingInterval == 'annual');
                 final interval = hasAnnual && _billingInterval == 'annual' ? 'annual' : 'monthly';
                 final options = _selectedTab == 0
@@ -239,10 +265,10 @@ class _SubscribeScreenState extends State<SubscribeScreen> {
                 return Column(children: [
                   Expanded(
                     child: ListView(padding: const EdgeInsets.fromLTRB(AppSpacing.lg, 0, AppSpacing.lg, 12), children: [
-                      if (plan.saleActive) _saleBanner(plan),
+                      if (plan.saleActive && !_appStore) _saleBanner(plan),
                       for (final p in options)
-                        if (_offers[p.sku] != null) _offerBanner(_offers[p.sku]!, p, billing),
-                      if (billing != Money.display) _currencyNote(billing),
+                        if (_offers[p.sku] != null && !_appStore) _offerBanner(_offers[p.sku]!, p, billing),
+                      if (billing != Money.display && !_appStore) _currencyNote(billing),
                       if (_selectedTab == 0 && hasAnnual) _intervalToggle(),
                       if (_selectedTab == 0) _starterCard(plan),
                       if (options.isEmpty)
@@ -253,15 +279,18 @@ class _SubscribeScreenState extends State<SubscribeScreen> {
                       for (final p in options) _planCard(p, billing, selected: p.sku == selected?.sku, current: p.isSubscription && plan.tier == p.tier),
                       const SizedBox(height: 4),
                       Text(
-                        'Demo cash is virtual and cannot be withdrawn. Subscriptions renew monthly; cancel anytime. '
-                        'Operated by Kashivwealth Management LLP.',
+                        _appStore
+                            ? 'Demo cash is virtual and cannot be withdrawn. Operated by Kashivwealth Management LLP.'
+                            : 'Demo cash is virtual and cannot be withdrawn. Subscriptions renew monthly; cancel anytime. '
+                                'Operated by Kashivwealth Management LLP.',
                         style: AppFonts.sans(size: 11, color: AppColors.ink4, height: 1.45),
                       ),
+                      if (_appStore) _appStoreTerms(),
                       const SizedBox(height: 12),
                       _selectedTab == 0 ? _mentorshipFaqSection() : _topUpFaqSection(),
                     ]),
                   ),
-                  _footer(selected, billing, plan),
+                  _appStore ? _appStoreFooter(selected, plan, iap!) : _footer(selected, billing, plan),
                 ]);
               },
             ),
@@ -505,6 +534,24 @@ class _SubscribeScreenState extends State<SubscribeScreen> {
                     : p.sku == 'topup_mini' || p.pricePaise <= 3000
                         ? 'TOP-UP'
                         : 'STARTER PACK';
+    final storeProduct = _appStore ? AppStoreIapService.instance.products[p.sku] : null;
+    if (storeProduct != null) {
+      return _card(
+        name: p.title,
+        tag: tag,
+        goldTag: !current && (titan || tag == 'POPULAR' || tag == 'BEST VALUE'),
+        selected: selected,
+        price: storeProduct.price,
+        per: _per(p),
+        features: features,
+        onTap: current || AppStoreIapService.instance.busySku != null
+            ? null
+            : () {
+                ChurnTelemetryService.instance.recordPaywallPackView(p.sku);
+                setState(() => _selectedSku = p.sku);
+              },
+      );
+    }
     return _card(
       name: p.title,
       tag: tag,
@@ -526,6 +573,119 @@ class _SubscribeScreenState extends State<SubscribeScreen> {
         _onPackViewed(p.sku);
       },
     );
+  }
+
+  static String _per(PlanOption p) => p.isSubscription
+      ? switch (p.billingInterval) {
+          'annual' => 'per year',
+          'weekly' => 'per week',
+          _ => 'per month',
+        }
+      : 'one-time';
+
+  /// iOS footer: the App Store price, Apple's purchase sheet and Restore.
+  Widget _appStoreFooter(PlanOption? p, PlanService plan, AppStoreIapService iap) {
+    final ProductDetails? product = p == null ? null : iap.products[p.sku];
+    final busy = p != null && iap.busySku == p.sku;
+    final current = p != null && p.isSubscription && plan.tier == p.tier;
+    final blocked = iap.busySku != null || iap.restoring;
+    return Container(
+      padding: const EdgeInsets.fromLTRB(AppSpacing.lg, 12, AppSpacing.lg, 10),
+      decoration: BoxDecoration(color: AppColors.pureWhite, border: Border(top: BorderSide(color: AppColors.birch))),
+      child: Column(mainAxisSize: MainAxisSize.min, children: [
+        Row(children: [
+          Expanded(
+            child: Text(
+              p == null ? 'Pick a plan' : '${p.title} · ${_per(p)}',
+              style: AppFonts.sans(size: 13, color: AppColors.ink3),
+            ),
+          ),
+          if (product != null)
+            Text(product.price, style: AppFonts.mono(size: 13, weight: FontWeight.w600, color: AppColors.ink)),
+        ]),
+        const SizedBox(height: 8),
+        SizedBox(
+          width: double.infinity,
+          height: 52,
+          child: ElevatedButton(
+            onPressed: p == null || product == null || current || blocked ? null : () => _openCheckout(p),
+            child: busy
+                ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
+                : Text(current ? 'Current plan' : p != null && p.isSubscription ? 'Subscribe' : 'Buy'),
+          ),
+        ),
+        TextButton(
+          onPressed: blocked ? null : () => _restoreAppStore(),
+          child: iap.restoring
+              ? const SizedBox(width: 14, height: 14, child: CircularProgressIndicator(strokeWidth: 2))
+              : Text('Restore purchases', style: AppFonts.sans(size: 12, color: AppColors.ink3)),
+        ),
+      ]),
+    );
+  }
+
+  /// The auto-renewal terms Apple requires next to a subscription purchase
+  /// (Guideline 3.1.2), with links to the Terms of Use and Privacy Policy.
+  Widget _appStoreTerms() => Padding(
+        padding: const EdgeInsets.only(top: 8),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Text(
+            'Payment is charged to your Apple ID when you confirm the purchase. Subscriptions renew '
+            'automatically at the same price for the same period (week, month or year) unless cancelled at '
+            'least 24 hours before the current period ends; your Apple ID is charged within 24 hours before '
+            'each renewal. Manage or cancel in Settings › your name › Subscriptions. Top-ups are one-time '
+            'purchases of virtual practice cash.',
+            style: AppFonts.sans(size: 11, color: AppColors.ink4, height: 1.45),
+          ),
+          Wrap(spacing: 4, children: [
+            TextButton(
+              onPressed: () => showLegalSheet(context, LegalDocs.terms),
+              child: Text('Terms of Use', style: AppFonts.sans(size: 11, color: AppColors.ink3)),
+            ),
+            TextButton(
+              onPressed: () => showLegalSheet(context, LegalDocs.privacy),
+              child: Text('Privacy Policy', style: AppFonts.sans(size: 11, color: AppColors.ink3)),
+            ),
+          ]),
+        ]),
+      );
+
+  Future<void> _restoreAppStore() async {
+    if (context.read<AuthService>().isGuest) {
+      _tell('Sign in to the account you bought with, then tap Restore again.');
+      return;
+    }
+    ChurnTelemetryService.instance.recordButtonTap('subscribe_restore_purchases');
+    await AppStoreIapService.instance.restore();
+  }
+
+  Future<void> _onIapEvent(IapEvent e) async {
+    if (!mounted) return;
+    switch (e.kind) {
+      case IapEventKind.pending:
+        _tell('Waiting for the purchase to be approved. Your plan updates as soon as it is.');
+        break;
+      case IapEventKind.failed:
+        ChurnTelemetryService.instance.recordPaywallStep('purchase_failed', sku: e.sku);
+        _tell(e.message ?? 'The purchase did not go through.');
+        break;
+      case IapEventKind.restored:
+        await context.read<AuthService>().refreshUser();
+        if (!mounted) return;
+        _tell(PlanService.instance.isPaid
+            ? 'Purchases restored. Your ${PlanService.instance.tier.toUpperCase()} plan is active.'
+            : 'Purchases restored.');
+        break;
+      case IapEventKind.purchased:
+        ChurnTelemetryService.instance.recordPaywallStep('purchase_success', sku: e.sku);
+        final plans = await _plans;
+        final product = plans.where((p) => p.sku == e.sku).firstOrNull;
+        if (!mounted) return;
+        await context.read<AuthService>().refreshUser();
+        if (!mounted) return;
+        await _showPurchaseDone(product, granted: true);
+        break;
+    }
   }
 
   /// Selected plan and its price, then the pay button.
@@ -684,14 +844,15 @@ class _SubscribeScreenState extends State<SubscribeScreen> {
     if (_busySku != null) return;
     ChurnTelemetryService.instance.recordButtonTap('subscribe_footer_pay_with_upi_cta');
 
-    if (Platform.isIOS) {
-      _tell('In-app purchases are not enabled on iOS yet. All trading simulation features are completely free!');
-      return;
-    }
-
     final auth = context.read<AuthService>();
     if (auth.isGuest) {
       _tell('Please make your account permanent first — a guest account cannot be recovered, and a purchase on it would be lost.');
+      return;
+    }
+
+    if (_appStore) {
+      ChurnTelemetryService.instance.recordPaywallStep('checkout_open', sku: product.sku);
+      await AppStoreIapService.instance.buy(product.sku, consumable: !product.isSubscription);
       return;
     }
 
@@ -802,7 +963,10 @@ class _SubscribeScreenState extends State<SubscribeScreen> {
 
     if (!mounted) return;
     setState(() => _busySku = null);
+    await _showPurchaseDone(product, granted: granted);
+  }
 
+  Future<void> _showPurchaseDone(PlanOption? product, {required bool granted}) async {
     await showDialog<void>(
       context: context,
       builder: (ctx) => AlertDialog(

@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 import 'package:intl/intl.dart' show DateFormat;
 import 'package:url_launcher/url_launcher.dart';
 
+import '../../core/app_constants.dart';
 import '../../core/money.dart';
 import '../../core/theme.dart';
 import '../../models/order.dart';
@@ -306,7 +307,7 @@ class _AutopsyScreenState extends State<AutopsyScreen> {
   Future<void> _share(String symbol, double pnl, double pct, String grade) async {
     final text = '${pnl >= 0 ? '📈' : '📉'} $symbol ${Money.signedWallet(pnl, decimals: 2)} '
         '(${pct >= 0 ? '+' : '−'}${pct.abs().toStringAsFixed(2)}%) · grade $grade on Trading Titans paper trading\n'
-        'https://play.google.com/store/apps/details?id=com.kwm.tradingtitans';
+        '${AppConstants.storeUrl}';
     final choice = await showModalBottomSheet<String>(
       context: context,
       builder: (s) => SafeArea(
