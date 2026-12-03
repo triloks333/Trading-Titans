@@ -4,6 +4,7 @@ import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import '../../core/app_constants.dart';
 import '../../core/countries.dart';
 import '../../core/currency.dart';
 import '../../core/money.dart';
@@ -232,6 +233,10 @@ class _SettingsScreenState extends State<SettingsScreen> {
   }
 
   Future<void> _rate() async {
+    if (AppConstants.isIOSDevice) {
+      await launchUrl(Uri.parse(AppConstants.appStoreUrl), mode: LaunchMode.externalApplication);
+      return;
+    }
     final market = Uri.parse('market://details?id=com.kwm.tradingtitans');
     if (await launchUrl(market, mode: LaunchMode.externalApplication).catchError((_) => false)) return;
     await launchUrl(Uri.parse('https://play.google.com/store/apps/details?id=com.kwm.tradingtitans'), mode: LaunchMode.externalApplication);

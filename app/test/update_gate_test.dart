@@ -147,4 +147,39 @@ void main() {
     final r = run(cfg(notes: '• Faster charts'), '1.1.2');
     expect(r.latestVersionNotes, '• Faster charts');
   });
+
+  group('platform scoping', () {
+    final android = {
+      'min_supported_version': '1.0.0',
+      'latest_version': '2.0.7',
+      'update_url': url,
+      'maintenance_mode': 'false',
+    };
+
+    test('Android config is used as-is', () {
+      expect(scopeConfigToPlatform(android, isIOS: false), same(android));
+    });
+
+    test('iOS ignores the Play Store release, so 2.0.5 is not prompted', () {
+      final ios = scopeConfigToPlatform(android, isIOS: true);
+      expect(ios.containsKey('latest_version'), isFalse);
+      expect(ios.containsKey('update_url'), isFalse);
+      expect(ios['maintenance_mode'], 'false');
+      final r = run(ios, '2.0.5');
+      expect(r.needsSoftUpdate, isFalse);
+      expect(r.needsHardUpdate, isFalse);
+    });
+
+    test('iOS reads its own ios_ keys', () {
+      final ios = scopeConfigToPlatform({
+        ...android,
+        'ios_min_supported_version': '2.0.0',
+        'ios_latest_version': '2.0.6',
+        'ios_update_url': 'https://apps.apple.com/app/id6840971499',
+      }, isIOS: true);
+      expect(ios['latest_version'], '2.0.6');
+      expect(ios['update_url'], 'https://apps.apple.com/app/id6840971499');
+      expect(run(ios, '2.0.5').needsSoftUpdate, isTrue);
+    });
+  });
 }
