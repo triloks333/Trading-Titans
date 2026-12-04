@@ -69,6 +69,7 @@
 			<array>
 				<string>tradingtitans</string>
 				<string>com.kwm.tradingtitans</string>
+				<string>io.supabase.tradingtitans</string>
 			</array>
 		</dict>
 	</array>

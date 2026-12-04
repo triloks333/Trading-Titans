@@ -9,14 +9,18 @@ import '../../services/analytics_service.dart';
 import 'register_screen.dart';
 
 class LoginScreen extends StatefulWidget {
-  const LoginScreen({super.key});
+  const LoginScreen({super.key, this.initialEmail});
+
+  /// Prefills the email field, e.g. when the guest sign-up gate found that the
+  /// address already has an account.
+  final String? initialEmail;
 
   @override
   State<LoginScreen> createState() => _LoginScreenState();
 }
 
 class _LoginScreenState extends State<LoginScreen> {
-  final _emailController = TextEditingController();
+  late final _emailController = TextEditingController(text: widget.initialEmail);
   final _passwordController = TextEditingController();
   bool _busy = false;
   String? _error;

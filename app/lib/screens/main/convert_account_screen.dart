@@ -1,3 +1,6 @@
+import 'dart:io' show Platform;
+
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import 'package:google_fonts/google_fonts.dart';
@@ -67,10 +70,22 @@ class _ConvertAccountScreenState extends State<ConvertAccountScreen> {
     }
   }
 
+  void _openSignIn() {
+    final typed = _emailController.text.trim();
+    Navigator.of(context).push(MaterialPageRoute(
+        builder: (_) => LoginScreen(initialEmail: typed.isEmpty ? null : typed)));
+  }
+
   Future<void> _google() => _run(() async {
         await context.read<AuthService>().convertWithGoogle();
         // The upgrade is finalised by AuthService's auth-state listener when the
         // browser round-trip returns, so there is nothing to await here.
+      });
+
+  Future<void> _apple() => _run(() async {
+        final bonus = await context.read<AuthService>().convertWithApple();
+        // null: the Apple sheet was closed, so stay on this screen quietly.
+        if (bonus != null && mounted) _celebrate(bonus);
       });
 
   Future<void> _sendLink() => _run(() async {
@@ -206,6 +221,11 @@ class _ConvertAccountScreenState extends State<ConvertAccountScreen> {
                   ]),
                 ),
                 const SizedBox(height: 16),
+                // Guideline 4.8: wherever Google is offered on iOS, Apple must be too.
+                if (!kIsWeb && Platform.isIOS) ...[
+                  SocialButton.apple(onPressed: _busy ? null : _apple),
+                  const SizedBox(height: AppSpacing.sm),
+                ],
                 SocialButton.google(onPressed: _busy ? null : _google),
                 const SizedBox(height: 16),
                 const AuthDivider('or with email'),
@@ -242,6 +262,16 @@ class _ConvertAccountScreenState extends State<ConvertAccountScreen> {
                   ),
                 ],
                 if (_error != null) ...[const SizedBox(height: 12), AuthError(_error!)],
+                // The email already has an account: offer the way out right
+                // under the message instead of leaving the user to find it.
+                if (widget.requiredGate && _error != null && _error!.contains('already has a Trading Titans account'))
+                  Align(
+                    alignment: Alignment.centerLeft,
+                    child: TextButton(
+                      onPressed: _busy ? null : _openSignIn,
+                      child: const Text('Sign in with this email'),
+                    ),
+                  ),
               ],
             ]),
           ),
@@ -259,7 +289,7 @@ class _ConvertAccountScreenState extends State<ConvertAccountScreen> {
               padding: const EdgeInsets.fromLTRB(20, 0, 20, 16),
               child: TextButton(
                 // Signing in replaces the guest session, so the guest's practice trade stays behind.
-                onPressed: _busy ? null : () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const LoginScreen())),
+                onPressed: _busy ? null : _openSignIn,
                 style: TextButton.styleFrom(foregroundColor: AppColors.ink3, minimumSize: const Size.fromHeight(44)),
                 child: const Text('Already have an account? Sign in'),
               ),
