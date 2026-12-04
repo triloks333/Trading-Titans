@@ -1,1 +1,1 @@
-Change this file on a claude/** branch to start an iOS TestFlight build. Thu Dec  3 06:30:58 UTC 2026
+Change this file on a claude/** branch to start an iOS TestFlight build. Fri Dec  4 12:05:21 UTC 2026 (PR 12 + PR 13 test build)
