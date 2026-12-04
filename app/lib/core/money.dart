@@ -16,6 +16,31 @@ import 'market_hours.dart';
 ///
 /// The user's choice and the live rate come from [CurrencyService], so changing
 /// the setting repaints every screen without any call site knowing about it.
+/// Inserts thousands separators into a plain number string such as
+/// "-5214659.90". [indian] groups as 52,14,659.90; otherwise 5,214,659.90.
+String groupDigits(String plain, {bool indian = false}) {
+  var sign = '';
+  var s = plain;
+  if (s.startsWith('-') || s.startsWith('+')) {
+    sign = s[0];
+    s = s.substring(1);
+  }
+  final dot = s.indexOf('.');
+  final whole = dot < 0 ? s : s.substring(0, dot);
+  final fraction = dot < 0 ? '' : s.substring(dot);
+  if (whole.length <= 3 || int.tryParse(whole) == null) return plain;
+  final last3 = whole.substring(whole.length - 3);
+  var rest = whole.substring(0, whole.length - 3);
+  final size = indian ? 2 : 3;
+  final parts = <String>[];
+  while (rest.length > size) {
+    parts.insert(0, rest.substring(rest.length - size));
+    rest = rest.substring(0, rest.length - size);
+  }
+  if (rest.isNotEmpty) parts.insert(0, rest);
+  return '$sign${parts.join(',')},$last3$fraction';
+}
+
 class Money {
   Money._();
 
@@ -51,7 +76,15 @@ class Money {
       _svc.converter.convert(value.toDouble(), from: from, to: display);
 
   static String _fmt(num value, int decimals) =>
-      '${display.symbol}${value.toStringAsFixed(decimals)}';
+      '${display.symbol}${grouped(value, decimals: decimals)}';
+
+  /// [value] with thousands separators, in the display currency's style.
+  ///
+  /// Rupees use Indian grouping (₹52,14,659.90: the last three digits, then
+  /// pairs); every other currency groups in threes (\$1,234,567.00).
+  static String grouped(num value, {int decimals = 2, Currency? currency}) =>
+      groupDigits(value.toStringAsFixed(decimals),
+          indian: (currency ?? display) == Currency.inr);
 
   // ── Public formatting ──────────────────────────────────────────────────────
 
@@ -63,7 +96,7 @@ class Money {
   static String signedWallet(num value, {int decimals = 2}) {
     final converted = toDisplay(value, from: Currency.inr);
     final sign = converted >= 0 ? '+' : '-';
-    return '$sign${display.symbol}${converted.abs().toStringAsFixed(decimals)}';
+    return '$sign${display.symbol}${grouped(converted.abs(), decimals: decimals)}';
   }
 
   /// An instrument price, whose source currency follows [market].
@@ -74,7 +107,7 @@ class Money {
   static String signedInstrument(num value, {String? market, int decimals = 2}) {
     final converted = toDisplay(value, from: sourceFor(market));
     final sign = converted >= 0 ? '+' : '-';
-    return '$sign${display.symbol}${converted.abs().toStringAsFixed(decimals)}';
+    return '$sign${display.symbol}${grouped(converted.abs(), decimals: decimals)}';
   }
 
   /// A value already known to be in a specific currency.
@@ -148,5 +181,5 @@ class Money {
   /// Always-rupee rendering, for the "this is what you will actually be charged"
   /// line. Deliberately ignores the display preference.
   static String walletChargeInr(num inrValue, {int decimals = 2}) =>
-      '$rupee${inrValue.toStringAsFixed(decimals)}';
+      '$rupee${groupDigits(inrValue.toStringAsFixed(decimals), indian: true)}';
 }

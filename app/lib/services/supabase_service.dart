@@ -3,6 +3,7 @@ import 'dart:math' as math;
 import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
+import '../core/money.dart';
 import '../models/user.dart' as app_models;
 import '../models/portfolio.dart';
 import '../models/order.dart';
@@ -579,7 +580,7 @@ class SupabaseService {
 
         orderName = 'Futures Expiry Settlement';
         notifTitle = 'Futures Expired';
-        notifBody = '$symbol expired. Settlement P&L: ${settlementPnl >= 0 ? '+' : ''}₹${settlementPnl.toStringAsFixed(2)}';
+        notifBody = '$symbol expired. Settlement P&L: ${settlementPnl >= 0 ? '+' : ''}₹${groupDigits(settlementPnl.toStringAsFixed(2), indian: true)}';
         settlementType = 'FUTURE_EXPIRY';
 
         // Return the blocked margin + P&L to wallet
@@ -616,8 +617,8 @@ class SupabaseService {
         orderName = '${isITM ? "ITM" : "OTM"} Expiry Settlement';
         notifTitle = isITM ? 'Option Exercised (ITM)' : 'Option Expired (OTM)';
         notifBody = isITM
-            ? '$symbol expired ITM. Settlement P&L: ₹${settlementPnl.toStringAsFixed(2)}'
-            : '$symbol expired OTM. Premium lost: ₹${(avgPrice * quantity.abs()).toStringAsFixed(2)}';
+            ? '$symbol expired ITM. Settlement P&L: ₹${groupDigits(settlementPnl.toStringAsFixed(2), indian: true)}'
+            : '$symbol expired OTM. Premium lost: ₹${groupDigits((avgPrice * quantity.abs()).toStringAsFixed(2), indian: true)}';
       }
 
       if (_activeChargeConfig == null) {
@@ -1947,8 +1948,8 @@ class SupabaseService {
             : alert.symbol.replaceFirst('NSE:', '');
         final title = 'Price Alert: $displaySymbol';
         final body =
-            '$displaySymbol is now ₹${price.toStringAsFixed(2)} '
-            '(${alert.isAbove ? 'above' : 'below'} your target of ₹${alert.targetPrice.toStringAsFixed(2)}).';
+            '$displaySymbol is now ₹${groupDigits(price.toStringAsFixed(2), indian: true)} '
+            '(${alert.isAbove ? 'above' : 'below'} your target of ₹${groupDigits(alert.targetPrice.toStringAsFixed(2), indian: true)}).';
 
         // This insert is the ONLY notification needed: the row appears in the
         // notifications screen, and trg_push_on_notification pushes it to the
@@ -2279,7 +2280,7 @@ class SupabaseService {
           'user_id': user.id,
           'title': 'Order Pending',
           'body':
-              '${side.toUpperCase()} ${quantity.toStringAsFixed(market == "crypto" ? 4 : 0)} $symbol placed at ₹${targetPrice.toStringAsFixed(2)}',
+              '${side.toUpperCase()} ${quantity.toStringAsFixed(market == "crypto" ? 4 : 0)} $symbol placed at ₹${groupDigits(targetPrice.toStringAsFixed(2), indian: true)}',
           'is_read': false,
           'action_type': 'order',
           'action_data': {'symbol': symbol, 'market': market},
@@ -2518,7 +2519,7 @@ class SupabaseService {
       // Closing portion of an exit must never be blocked on balance — closing
       // reduces exposure and releases capital. Preserve the throw for non-exits.
       if (!isExitOrder && profile.walletBalance + finalCredit - finalDebit < 0) {
-        throw Exception('Insufficient wallet balance. Required net impact (including charges): ₹${(finalDebit - finalCredit).toStringAsFixed(2)}');
+        throw Exception('Insufficient wallet balance. Required net impact (including charges): ₹${groupDigits((finalDebit - finalCredit).toStringAsFixed(2), indian: true)}');
       }
 
       final positionJson = {
@@ -2638,7 +2639,7 @@ class SupabaseService {
           .maybeSingle();
       if (existing == null) {
         if (profile.walletBalance < marginRequired + totalCharges) {
-          throw Exception('Insufficient wallet balance. Required (total + charges): ₹${(marginRequired + totalCharges).toStringAsFixed(2)}');
+          throw Exception('Insufficient wallet balance. Required (total + charges): ₹${groupDigits((marginRequired + totalCharges).toStringAsFixed(2), indian: true)}');
         }
         await client
             .from('profiles')
@@ -2706,7 +2707,7 @@ class SupabaseService {
             final updatedProfile = await getUserProfile();
             if (updatedProfile != null) {
               if (updatedProfile.walletBalance < remainingMargin) {
-                throw Exception('Insufficient wallet balance for remaining buy. Required: ₹${remainingMargin.toStringAsFixed(0)}');
+                throw Exception('Insufficient wallet balance for remaining buy. Required: ₹${groupDigits(remainingMargin.toStringAsFixed(0), indian: true)}');
               }
               await client
                   .from('profiles')
@@ -2732,7 +2733,7 @@ class SupabaseService {
         } else {
           // Adding to long position
           if (profile.walletBalance < marginRequired + totalCharges) {
-            throw Exception('Insufficient wallet balance. Required (total + charges): ₹${(marginRequired + totalCharges).toStringAsFixed(2)}');
+            throw Exception('Insufficient wallet balance. Required (total + charges): ₹${groupDigits((marginRequired + totalCharges).toStringAsFixed(2), indian: true)}');
           }
           await client
               .from('profiles')
@@ -2765,7 +2766,7 @@ class SupabaseService {
       if (existing == null) {
         // Open new short position — require margin
         if (profile.walletBalance < marginRequired + totalCharges) {
-          throw Exception('Insufficient margin to short sell (including charges). Required: ₹${(marginRequired + totalCharges).toStringAsFixed(2)}');
+          throw Exception('Insufficient margin to short sell (including charges). Required: ₹${groupDigits((marginRequired + totalCharges).toStringAsFixed(2), indian: true)}');
         }
         // Margin model: opening a short blocks margin (money out); it does NOT
         // credit the sale proceeds. marginRequired == notional for equity/crypto.
@@ -2829,7 +2830,7 @@ class SupabaseService {
             final updatedProfile = await getUserProfile();
             if (updatedProfile != null) {
               if (updatedProfile.walletBalance < remainingMargin) {
-                throw Exception('Insufficient margin for remaining short. Required: ₹${remainingMargin.toStringAsFixed(0)}');
+                throw Exception('Insufficient margin for remaining short. Required: ₹${groupDigits(remainingMargin.toStringAsFixed(0), indian: true)}');
               }
               await client
                   .from('profiles')
@@ -2855,7 +2856,7 @@ class SupabaseService {
         } else {
           // Adding to existing short position
           if (profile.walletBalance < marginRequired + totalCharges) {
-            throw Exception('Insufficient margin to add to short. Required (total + charges): ₹${(marginRequired + totalCharges).toStringAsFixed(2)}');
+            throw Exception('Insufficient margin to add to short. Required (total + charges): ₹${groupDigits((marginRequired + totalCharges).toStringAsFixed(2), indian: true)}');
           }
           // Margin model: adding to a short blocks additional margin (money out).
           await client
@@ -3786,7 +3787,7 @@ class SupabaseService {
 
     return {
       'message':
-          'Subscription activated and ₹${planCash.toStringAsFixed(0)} credited to your wallet.',
+          'Subscription activated and ₹${groupDigits(planCash.toStringAsFixed(0), indian: true)} credited to your wallet.',
     };
   }
 
@@ -3956,7 +3957,7 @@ class SupabaseService {
     await client.from('notifications').insert({
       'user_id': targetUserId,
       'title': 'Bug Bounty Reward Received! 🎉',
-      'body': 'You have been awarded ₹${amount.toStringAsFixed(0)}: $message',
+      'body': 'You have been awarded ₹${groupDigits(amount.toStringAsFixed(0), indian: true)}: $message',
       'is_read': false,
       'action_type': 'reward',
     });
