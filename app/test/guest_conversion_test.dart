@@ -15,10 +15,12 @@
 // The server side (the +₹6,000 being additive and payable once) is enforced by
 // convert_guest_account() and verified against the live database, not here.
 
+import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart' show PlatformException;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mobile/core/app_constants.dart';
 import 'package:mobile/services/auth_service.dart';
-import 'package:supabase_flutter/supabase_flutter.dart' show AuthException;
+import 'package:supabase_flutter/supabase_flutter.dart' show AuthException, LaunchMode;
 
 void main() {
   group('isGuestAccount', () {
@@ -112,6 +114,38 @@ void main() {
           Exception('Please enter a valid email address.'));
       expect(msg, contains('valid email address'));
       expect(msg, isNot(contains('Exception')));
+    });
+  });
+
+  group('Google sign-in browser', () {
+    test('a failed launch never shows the raw PlatformException', () {
+      // What the iOS recording showed in red under the form.
+      final raw = PlatformException(
+        code: 'Error',
+        message: 'Error while launching https://accounts.google.com/o/oauth2/v2/auth'
+            '?client_id=552653701066-abc.apps.googleusercontent.com&flow_type=pkce',
+      );
+      for (final msg in [
+        mapAuthException(raw),
+        mapConversionException(raw),
+        mapAuthException(Exception(kBrowserLaunchFailed)),
+        mapConversionException(Exception(kBrowserLaunchFailed)),
+      ]) {
+        expect(msg, kBrowserLaunchFailed);
+        expect(msg, isNot(contains('accounts.google.com')));
+      }
+    });
+
+    test('iOS opens Google in Safari, not the in-app sheet', () {
+      debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
+      addTearDown(() => debugDefaultTargetPlatformOverride = null);
+      expect(googleAuthLaunchMode, LaunchMode.externalApplication);
+    });
+
+    test('Android keeps the platform default', () {
+      debugDefaultTargetPlatformOverride = TargetPlatform.android;
+      addTearDown(() => debugDefaultTargetPlatformOverride = null);
+      expect(googleAuthLaunchMode, LaunchMode.platformDefault);
     });
   });
 }

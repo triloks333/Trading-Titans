@@ -28,7 +28,8 @@ class AppConstants {
 
   /// Where an OAuth round-trip or an emailed auth link should come back to.
   ///
-  /// Mobile uses the custom scheme registered in AndroidManifest.xml. A browser
+  /// Mobile uses the custom scheme registered in AndroidManifest.xml and in
+  /// ios/Runner/Info.plist (CFBundleURLSchemes). A browser
   /// cannot open a custom scheme, so web returns to the origin it started from —
   /// which also means one build works unchanged on localhost and on the live
   /// domain, with no rebuild between them.
