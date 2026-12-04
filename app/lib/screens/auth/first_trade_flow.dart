@@ -190,7 +190,7 @@ class _FirstTradeFlowState extends State<FirstTradeFlow> {
     final balance = context.watch<AuthService>().user?.walletBalance;
     final cost = q == null ? null : q.price * _qty;
     final isCrypto = _pick.market == MarketHours.crypto;
-    final title = isCrypto ? 'Buy ₹${_pick.spend!.toStringAsFixed(0)} of ${_pick.name}' : 'Buy 1 share of ${_pick.name}';
+    final title = isCrypto ? 'Buy ₹${groupDigits(_pick.spend!.toStringAsFixed(0), indian: true)} of ${_pick.name}' : 'Buy 1 share of ${_pick.name}';
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
       Expanded(
         child: ListView(padding: const EdgeInsets.fromLTRB(20, AppSpacing.lg, 20, 0), children: [

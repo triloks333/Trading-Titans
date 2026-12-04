@@ -4,6 +4,7 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
+import '../../core/money.dart';
 import '../../core/theme.dart';
 import '../../services/intel/intel_scorer.dart';
 
@@ -125,7 +126,7 @@ DateTime _ts(Map<String, dynamic> e) =>
 Map<String, dynamic> _props(Map<String, dynamic> e) => e['props'] is Map ? Map<String, dynamic>.from(e['props'] as Map) : const {};
 num _num(Object? v) => v is num ? v : num.tryParse('$v') ?? 0;
 String _fmt(num v) => v == v.roundToDouble() ? '${v.round()}' : v.toStringAsFixed(v.abs() < 10 ? 2 : 1);
-String _inr(num paise) => '₹${(paise / 100).toStringAsFixed(paise % 100 == 0 ? 0 : 2)}';
+String _inr(num paise) => '₹${groupDigits((paise / 100).toStringAsFixed(paise % 100 == 0 ? 0 : 2), indian: true)}';
 
 String _ago(DateTime t) {
   final d = DateTime.now().difference(t);

@@ -118,7 +118,7 @@ class _SubscribeScreenState extends State<SubscribeScreen> {
 
   String _fmtMinor(int minor, Currency c) {
     final major = minor / 100;
-    return '${c.symbol}${major.toStringAsFixed(major == major.roundToDouble() ? 0 : 2)}';
+    return '${c.symbol}${groupDigits(major.toStringAsFixed(major == major.roundToDouble() ? 0 : 2), indian: c == Currency.inr)}';
   }
 
   /// The offer banner: real percent, real price, real end time.

@@ -12,7 +12,7 @@ import 'package:mobile/core/theme.dart';
 void main() {
   group('AppFormat.formatINR', () {
     test('prefixes rupee symbol with two decimals', () {
-      expect(AppFormat.formatINR(1234.5), '₹1234.50');
+      expect(AppFormat.formatINR(1234.5), '₹1,234.50');
       expect(AppFormat.formatINR(0), '₹0.00');
     });
 

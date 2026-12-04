@@ -162,16 +162,16 @@ void main() {
     });
 
     test('an Indian price stays as-is', () {
-      expect(Money.instrument(1234.5, market: 'stock'), '\u20b91234.50');
+      expect(Money.instrument(1234.5, market: 'stock'), '\u20b91,234.50');
     });
 
     test('a US price is converted into rupees', () {
       // 100 USD at 88 -> 8800 INR.
-      expect(Money.instrument(100, market: MarketHours.usStock), '\u20b98800.00');
+      expect(Money.instrument(100, market: MarketHours.usStock), '\u20b98,800.00');
     });
 
     test('wallet figures render in rupees unchanged', () {
-      expect(Money.wallet(5000), '\u20b95000');
+      expect(Money.wallet(5000), '\u20b95,000');
       expect(Money.signedWallet(-250.5), '-\u20b9250.50');
       expect(Money.signedWallet(250.5), '+\u20b9250.50');
     });
@@ -215,7 +215,7 @@ void main() {
       expect(Money.inrValueOf(8800, market: 'stock'), closeTo(8800, 1e-9));
       // A US stock priced 100 USD costs 8800 INR.
       expect(Money.inrValueOf(100, market: MarketHours.usStock), closeTo(8800, 1e-9));
-      expect(Money.walletChargeInr(8800), '\u20b98800.00');
+      expect(Money.walletChargeInr(8800), '\u20b98,800.00');
     });
 
     test('quantity precision is unaffected by currency', () {

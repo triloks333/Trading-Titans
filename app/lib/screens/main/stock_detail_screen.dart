@@ -715,7 +715,7 @@ class _PriceAlertSheetState extends State<_PriceAlertSheet> {
             content: Text(
               // `target` is what the user typed, already in the display currency,
                 // so it is echoed back rather than converted again.
-                'Alert set: notify when price goes $_direction ${Money.symbol}${target.toStringAsFixed(2)}',
+                'Alert set: notify when price goes $_direction ${Money.symbol}${Money.grouped(target)}',
             ),
             backgroundColor: AppColors.bull,
           ),

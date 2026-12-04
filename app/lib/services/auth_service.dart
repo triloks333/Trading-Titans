@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/foundation.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 import 'package:pub_semver/pub_semver.dart';
@@ -16,6 +17,7 @@ import 'firebase_service.dart';
 import 'analytics_service.dart';
 import 'churn_telemetry_service.dart';
 import 'diagnostics_service.dart';
+import 'currency_service.dart';
 import 'package:firebase_analytics/firebase_analytics.dart';
 import 'package:firebase_crashlytics/firebase_crashlytics.dart';
 
@@ -33,6 +35,23 @@ const String kBannedAccountMessage =
     'Your account has been banned for violating our Terms & Conditions and for '
     'exploiting features.\n\nIf you believe this is incorrect, email us at '
     '${AppConstants.supportEmail} and we will look into it.';
+
+/// Shown when the Google sign-in page could not be opened.
+const String kBrowserLaunchFailed =
+    'Could not open Google sign-in. Please try again, or use your email instead.';
+
+/// How the Google OAuth page is opened.
+///
+/// supabase_flutter already forces an external browser for Google on Android.
+/// On iOS its default is an in-app SFSafariViewController, which (a) reports a
+/// PlatformException("Error while launching …") whenever the Google page's first
+/// load is interrupted, and (b) is never dismissed after the redirect back,
+/// because nothing in the app calls closeInAppWebView(). Safari proper hands the
+/// io.supabase.tradingtitans:// redirect straight back to the app instead.
+LaunchMode get googleAuthLaunchMode =>
+    !kIsWeb && defaultTargetPlatform == TargetPlatform.iOS
+        ? LaunchMode.externalApplication
+        : LaunchMode.platformDefault;
 
 String mapAuthException(dynamic error) {
   if (error is AuthException) {
@@ -61,6 +80,14 @@ String mapAuthException(dynamic error) {
   }
   
   final errorStr = error.toString().toLowerCase();
+  // The OAuth browser could not be opened (url_launcher's PlatformException,
+  // or launchUrl returning false). Its raw text is a stack of URL-encoded
+  // query parameters, which is what used to be shown in red under the form.
+  if (errorStr.contains('error while launching') ||
+      errorStr.contains('could not launch') ||
+      errorStr.contains(kBrowserLaunchFailed.toLowerCase())) {
+    return kBrowserLaunchFailed;
+  }
   if (errorStr.contains('invalid referral code')) {
     return 'Invalid referral code. Please check the code and try again.';
   }
@@ -97,8 +124,8 @@ String mapConversionException(dynamic error) {
       msg.contains('already registered') ||
       msg.contains('already exists') ||
       msg.contains('already in use')) {
-    return 'That email already has a Trading Titans account. Sign out and sign in '
-        'to it instead, or upgrade with a different email.';
+    return 'That email already has a Trading Titans account. Sign in to it '
+        'instead, or use a different email.';
   }
   if (msg.contains('already linked') || msg.contains('identity is already')) {
     return 'That Google account is already linked to another Trading Titans '
@@ -534,6 +561,11 @@ class AuthService extends ChangeNotifier {
   Future<void> continueAsGuest() async {
     unawaited(DiagnosticsService.logStep('guest_signin_attempt'));
     try {
+      // A brand-new guest has never onboarded. Without this, a device that
+      // onboarded an earlier account still has the cached flag set, so the
+      // sign-up gate flashes up first and onboarding only appears once the
+      // server preferences come back and flip the flag.
+      await CurrencyService.instance.reset();
       await _supabase.client.auth.signInAnonymously();
       for (int i = 0; i < 5; i++) {
         _user = await _supabase.getUserProfile();
@@ -588,10 +620,12 @@ class AuthService extends ChangeNotifier {
         await prefs.setString('pending_terms_version', LegalDocs.termsVersion);
       } catch (_) {}
 
-      await _supabase.client.auth.signInWithOAuth(
+      final launched = await _supabase.client.auth.signInWithOAuth(
         OAuthProvider.google,
         redirectTo: AppConstants.authRedirectUrl,
+        authScreenLaunchMode: googleAuthLaunchMode,
       );
+      if (!launched) throw Exception(kBrowserLaunchFailed);
     } catch (e, st) {
       unawaited(DiagnosticsService.logLoginFailure('google_oauth', e, st));
       throw Exception(mapAuthException(e));
@@ -659,6 +693,9 @@ class AuthService extends ChangeNotifier {
       // Clear local preferences and state
       final prefs = await SharedPreferences.getInstance();
       await prefs.clear();
+      // prefs.clear() wipes the stored copy only; the in-memory flags would
+      // otherwise survive until the next cold start.
+      await CurrencyService.instance.reset();
 
       await _supabase.client.auth.signOut(scope: SignOutScope.local);
       _user = null;
@@ -719,10 +756,12 @@ class AuthService extends ChangeNotifier {
     unawaited(DiagnosticsService.logStep('convert_google_attempt'));
     try {
       await _setConversionPending(true);
-      await _supabase.client.auth.linkIdentity(
+      final launched = await _supabase.client.auth.linkIdentity(
         OAuthProvider.google,
         redirectTo: AppConstants.authRedirectUrl,
+        authScreenLaunchMode: googleAuthLaunchMode,
       );
+      if (!launched) throw Exception(kBrowserLaunchFailed);
     } catch (e, st) {
       await _setConversionPending(false);
       unawaited(DiagnosticsService.logLoginFailure('convert_google_link', e, st));
@@ -868,6 +907,9 @@ class AuthService extends ChangeNotifier {
 
   Future<void> logout() async {
     await _supabase.signOut();
+    // Per-user preferences, including "onboarding done", must not carry over to
+    // the next account on this device.
+    await CurrencyService.instance.reset();
     _user = null;
     notifyListeners();
   }
