@@ -86,10 +86,11 @@ void main() {
       }
     });
 
-    test('an already-linked Google identity is named as such', () {
+    test('an already-linked Google or Apple identity is named as such', () {
       final msg = mapConversionException(
           AuthException('Identity is already linked to another user'));
       expect(msg, contains('Google'));
+      expect(msg, contains('Apple'));
       expect(msg.toLowerCase(), contains('sign out'));
     });
 

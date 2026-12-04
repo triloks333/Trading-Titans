@@ -128,8 +128,9 @@ String mapConversionException(dynamic error) {
         'instead, or use a different email.';
   }
   if (msg.contains('already linked') || msg.contains('identity is already')) {
-    return 'That Google account is already linked to another Trading Titans '
-        'account. Sign out and sign in with it instead, or pick a different one.';
+    return 'That Google or Apple account is already linked to another Trading '
+        'Titans account. Sign out and sign in with it instead, or pick a '
+        'different one.';
   }
   // Operator misconfiguration (manual identity linking is off in the Supabase
   // dashboard), not something the user can act on.
@@ -765,6 +766,56 @@ class AuthService extends ChangeNotifier {
     } catch (e, st) {
       await _setConversionPending(false);
       unawaited(DiagnosticsService.logLoginFailure('convert_google_link', e, st));
+      throw Exception(mapConversionException(e));
+    }
+  }
+
+  /// Upgrades by linking an Apple identity (iOS only). Unlike Google this is
+  /// native: the Apple sheet returns an ID token in-process, so the identity
+  /// is linked and the upgrade finalised before this returns.
+  ///
+  /// Returns the demo cash credited, null when the user closed the Apple sheet
+  /// or the identity is not fully attached yet.
+  Future<num?> convertWithApple() async {
+    unawaited(DiagnosticsService.logStep('convert_apple_attempt'));
+    try {
+      final rawNonce = _supabase.client.auth.generateRawNonce();
+      final hashedNonce = sha256.convert(utf8.encode(rawNonce)).toString();
+
+      final credential = await SignInWithApple.getAppleIDCredential(
+        scopes: [
+          AppleIDAuthorizationScopes.email,
+          AppleIDAuthorizationScopes.fullName,
+        ],
+        nonce: hashedNonce,
+      );
+      final idToken = credential.identityToken;
+      if (idToken == null) {
+        throw Exception('Could not authenticate with Apple: missing identity token.');
+      }
+
+      // Marked pending only once the sheet has succeeded, so a cancelled sheet
+      // leaves no stale marker behind for the auth listener.
+      await _setConversionPending(true);
+      await _supabase.client.auth.linkIdentityWithIdToken(
+        provider: OAuthProvider.apple,
+        idToken: idToken,
+        nonce: rawNonce,
+      );
+
+      final bonus = await completeConversion();
+      if (bonus != null) {
+        await _setConversionPending(false);
+        unawaited(AnalyticsService.log('guest_conversion_completed', {'bonus': bonus, 'method': 'apple'}));
+      }
+      return bonus;
+    } catch (e, st) {
+      if (e is SignInWithAppleAuthorizationException &&
+          e.code == AuthorizationErrorCode.canceled) {
+        return null; // User closed the Apple sheet.
+      }
+      await _setConversionPending(false);
+      unawaited(DiagnosticsService.logLoginFailure('convert_apple_link', e, st));
       throw Exception(mapConversionException(e));
     }
   }
