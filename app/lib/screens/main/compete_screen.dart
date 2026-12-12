@@ -15,6 +15,7 @@ import 'following_screen.dart';
 import '../../services/plan_service.dart';
 import '../../widgets/trader_sheet.dart';
 import '../../widgets/upgrade_sheet.dart';
+import 'contest_screen.dart';
 import '../../services/action_reaction_engine.dart';
 
 /// The letter in a row's avatar. Names are user input, so blank, whitespace-only
@@ -172,6 +173,7 @@ onTap: () {
                               source: 'pro_league',
                             ),
                           ),
+                        if (_scope == 'week') const TitansCupBanner(),
                         if (ranked.isEmpty)
                           _empty()
                         else ...[
