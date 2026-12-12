@@ -61,3 +61,22 @@ Deno.test("blackScholes: ITM / OTM properties", () => {
   const deadPut = blackScholes(spot, 10000, T, "PE");
   assertEquals(deadPut, 0.05);
 });
+
+// 360 ONE WAM trades on NSE F&O as "360ONE". Its leading digits made both
+// compact patterns miss, so its futures were priced as a cash stock, which
+// Yahoo does not know, and every lookup returned 404.
+Deno.test("compact contracts on a digit-led underlying parse", () => {
+  const fut = parseDerivativeSymbol("360ONE26DECFUT");
+  assertEquals(fut?.type, "FUTURE");
+  assertEquals(fut?.underlying, "360ONE");
+  assertEquals(fut?.month, "DEC");
+  const opt = parseDerivativeSymbol("360ONE26DEC1200CE");
+  assertEquals(opt?.type, "OPTION");
+  assertEquals(opt?.underlying, "360ONE");
+  assertEquals(opt?.strike, 1200);
+  assertEquals(opt?.optionType, "CE");
+  // Letter-led underlyings still parse exactly as before.
+  assertEquals(parseDerivativeSymbol("RELIANCE26DECFUT")?.underlying, "RELIANCE");
+  assertEquals(parseDerivativeSymbol("M&M26DEC3000PE")?.underlying, "M&M");
+  assertEquals(parseDerivativeSymbol("NIFTY26DEC24500CE")?.strike, 24500);
+});

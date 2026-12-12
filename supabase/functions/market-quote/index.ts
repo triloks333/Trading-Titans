@@ -17,6 +17,7 @@ import {
   getDaysToExpiry,
   ParsedDerivative,
 } from "../_shared/fo_pricing.ts";
+import { normalizeCryptoSymbol } from "../_shared/crypto_symbol.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -476,12 +477,12 @@ function normalizeSymbol(symbol: string, market: string): string {
       s = s.split("-")[0].split(" ")[0];
     }
     if (s === "ZOMATO") s = "ETERNAL";
+  } else if (market === "crypto") {
+    // Strips any pair suffix (USDT, USD, INR...) and aliases MATIC -> POL.
+    // `BTCUSD` used to survive untouched and 404 on every price-feed pass.
+    s = normalizeCryptoSymbol(s);
   } else {
     s = s.replace(/(USDT|INR)$/i, "");
-    // Polygon rebranded MATIC -> POL. CoinDCX dropped MATICINR entirely, so a
-    // MATIC lookup used to fall through to Binance's stale MATICUSDT and serve a
-    // price ~5x the real token (₹36 against POL's ₹7.46). Alias here so all three
-    // providers see POL, the same way ZOMATO -> ETERNAL is handled above.
     if (s === "MATIC") s = "POL";
   }
   return s;
