@@ -58,7 +58,7 @@ export function parseDerivativeSymbol(rawSymbol: string): ParsedDerivative | nul
   }
 
   // 2. Compact NSE Future format: <underlying><YY><MON>FUT (e.g. RELIANCE26DECFUT, NIFTY26OCTFUT)
-  const compactFutMatch = s.match(/^(?:NSE:|BSE:)?(\^?[A-Za-z&-]+)(\d{2})([A-Za-z]{3})FUT$/i);
+  const compactFutMatch = s.match(/^(?:NSE:|BSE:)?(\^?[A-Za-z][A-Za-z&-]*|\d+[A-Za-z][A-Za-z&-]*)(\d{2})([A-Za-z]{3})FUT$/i);
   if (compactFutMatch) {
     const underlying = compactFutMatch[1].toUpperCase();
     const yr = compactFutMatch[2];
@@ -75,7 +75,7 @@ export function parseDerivativeSymbol(rawSymbol: string): ParsedDerivative | nul
   }
 
   // 3. Compact NSE Option format: <underlying><YY><MON><strike><CE|PE> (e.g. RELIANCE26DEC640CE)
-  const compactOptMatch = s.match(/^(?:NSE:|BSE:)?(\^?[A-Za-z&-]+)(\d{2})([A-Za-z]{3})(\d+(?:\.\d+)?)(CE|PE)$/i);
+  const compactOptMatch = s.match(/^(?:NSE:|BSE:)?(\^?[A-Za-z][A-Za-z&-]*|\d+[A-Za-z][A-Za-z&-]*)(\d{2})([A-Za-z]{3})(\d+(?:\.\d+)?)(CE|PE)$/i);
   if (compactOptMatch) {
     const underlying = compactOptMatch[1].toUpperCase();
     const yr = compactOptMatch[2];
