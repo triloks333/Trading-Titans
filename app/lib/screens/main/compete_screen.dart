@@ -11,6 +11,7 @@ import '../../widgets/auth_kit.dart';
 import '../../widgets/error_state.dart';
 import '../../widgets/skeleton.dart';
 import 'challenges_screen.dart';
+import 'contest_screen.dart';
 import '../../services/action_reaction_engine.dart';
 
 /// The letter in a row's avatar. Names are user input, so blank, whitespace-only
@@ -150,6 +151,7 @@ onTap: () {
                     child: RefreshIndicator(
                       onRefresh: _refresh,
                       child: ListView(physics: const AlwaysScrollableScrollPhysics(), children: [
+                        if (_scope == 'week') const TitansCupBanner(),
                         if (ranked.isEmpty)
                           _empty()
                         else ...[
