@@ -241,6 +241,16 @@ serve(async (req) => {
       const userId = o.user_id;
       const isDerivative = itype === "FUTURE" || itype === "OPTION";
 
+      // fo_positions.expiry_date is a DATE column, so a contract with no
+      // calendar expiry (crypto perpetuals) can't be looked up or stored there.
+      // Trying anyway raised `invalid input syntax for type date` on every run
+      // (twice a minute) and the order stayed pending forever. Skip it until
+      // perpetual positions are supported.
+      if (isDerivative && o.expiry_date != null && !/^\d{4}-\d{2}-\d{2}/.test(String(o.expiry_date))) {
+        report.push({ id: o.id, skipped: "unsupported_expiry" });
+        continue;
+      }
+
       if (!(isMarketOpen(market) || force)) { report.push({ id: o.id, skipped: "market_closed" }); continue; }
 
       // Commodities are quoted in USD too, so they take the same USD→INR fill path.
