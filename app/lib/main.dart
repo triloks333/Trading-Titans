@@ -23,6 +23,7 @@ import 'screens/auth/onboarding_screen.dart';
 import 'screens/main/convert_account_screen.dart';
 import 'package:firebase_analytics/firebase_analytics.dart';
 import 'services/price_store.dart';
+import 'core/unknown_route_sink.dart';
 
 Future<void> main() async {
   ChurnTelemetryService.processStart = DateTime.now();
@@ -190,6 +191,13 @@ class TradingTitansApp extends StatelessWidget {
               ),
             ),
             home: AppLifecycleGate(child: homeWidget),
+            // The app has no named routes, but Android still hands deep links
+            // (the Google sign-in callback, com.kwm.tradingtitans://login-callback)
+            // to the Navigator as a route name. With no onUnknownRoute that hit a
+            // null check inside WidgetsApp and crashed the app: the top crash in
+            // Crashlytics (2.0.5 to 2.0.7). Supabase reads the callback itself, so
+            // any such route is swallowed and the current screen stays put.
+            onUnknownRoute: (settings) => UnknownRouteSink(settings),
             navigatorObservers: [
               ChurnTelemetryNavigatorObserver(),
               if (FirebaseService.instance.isInitialized)
