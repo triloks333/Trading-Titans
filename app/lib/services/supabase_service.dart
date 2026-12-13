@@ -770,6 +770,21 @@ class SupabaseService {
     return math.max(0.05, (price * 100).round() / 100.0);
   }
 
+  /// Whether the signed-in user has ever placed an order. One indexed row read,
+  /// for the home screen's "finish your first trade" card. Errs on true, so a
+  /// failed read never shows the card to someone who has traded.
+  Future<bool> hasAnyOrder() async {
+    final user = currentUser;
+    if (user == null) return true;
+    try {
+      DiagnosticsService.noteDbCall('orders.select_one');
+      final rows = await client.from('orders').select('id').eq('user_id', user.id).limit(1);
+      return (rows as List).isNotEmpty;
+    } catch (_) {
+      return true;
+    }
+  }
+
   Future<List<Holding>> getHoldings() async {
     DiagnosticsService.noteDbCall('holdings+fo_positions.select');
     await Future.wait([

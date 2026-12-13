@@ -14,6 +14,7 @@ import '../../core/money.dart';
 import '../../core/theme.dart';
 import '../../models/portfolio.dart';
 import '../../models/quote.dart';
+import '../../services/analytics_service.dart';
 import '../../services/app_flags_service.dart';
 import '../../services/auth_service.dart';
 import '../../services/chat_service.dart';
@@ -32,6 +33,7 @@ import '../../services/churn_telemetry_service.dart';
 import 'analytics_screen.dart';
 import 'autopsy_screen.dart';
 import 'chat_screen.dart';
+import 'first_trade_screen.dart';
 import 'muhurat_screen.dart' show istLabel;
 import 'news_list_screen.dart';
 import 'news_reader_screen.dart';
@@ -91,6 +93,7 @@ class DashboardScreen extends StatefulWidget {
 
 class _DashboardScreenState extends State<DashboardScreen> {
   static const _chatSeenKey = 'home_chat_seen_at';
+  static const _firstTradeDismissedKey = 'home_first_trade_card_dismissed';
 
   bool _loading = true;
   List<Holding> _holdings = [];
@@ -101,6 +104,8 @@ class _DashboardScreenState extends State<DashboardScreen> {
   ChatMessage? _lastChat;
   int _newChats = 0;
   int _unread = 0;
+  // True for a user who has never placed an order: shows the first trade card.
+  bool _needsFirstTrade = false;
   String _range = '1M';
   Timer? _pollTimer;
   // Index strip auto-advances one chip every 10 s, wrapping to the start.
@@ -188,6 +193,46 @@ class _DashboardScreenState extends State<DashboardScreen> {
     }
     // Secondary cards load after the first paint and never block it.
     unawaited(_loadExtras());
+    unawaited(_checkFirstTrade());
+  }
+
+  /// Shows the first trade card only to users who skipped the guided trade and
+  /// never traded since. The local flags skip the network read for everyone else.
+  Future<void> _checkFirstTrade() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      if (prefs.getBool('first_trade_logged') == true || prefs.getBool(_firstTradeDismissedKey) == true) {
+        if (_needsFirstTrade && mounted) setState(() => _needsFirstTrade = false);
+        return;
+      }
+      if (_holdings.isNotEmpty) return;
+      final traded = await SupabaseService().hasAnyOrder();
+      if (traded) {
+        // Don't ask the server again on this install.
+        await prefs.setBool('first_trade_logged', true);
+      } else {
+        unawaited(AnalyticsService.log('home_first_trade_card_shown'));
+      }
+      if (mounted) setState(() => _needsFirstTrade = !traded);
+    } catch (_) {}
+  }
+
+  Future<void> _openFirstTrade() async {
+    ChurnTelemetryService.instance.recordButtonTap('home_first_trade_card');
+    final traded = await Navigator.of(context).push<bool>(MaterialPageRoute(builder: (_) => const FirstTradeScreen()));
+    if (traded == true && mounted) {
+      setState(() => _needsFirstTrade = false);
+      unawaited(_load());
+    }
+  }
+
+  Future<void> _dismissFirstTrade() async {
+    ChurnTelemetryService.instance.recordButtonTap('home_first_trade_card_dismiss');
+    setState(() => _needsFirstTrade = false);
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setBool(_firstTradeDismissedKey, true);
+    } catch (_) {}
   }
 
   Future<void> _hydrateFromCache() async {
@@ -316,6 +361,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
                             child: PriceFreshnessNote(),
                           ),
                         _valueSection(user?.walletBalance ?? 0, user?.totalRealizedPnl ?? 0),
+                        if (_needsFirstTrade) _firstTradeCard(),
                         _quickActions(),
                         const MuhuratCard(),
                         _roomCard(),
@@ -676,6 +722,23 @@ class _DashboardScreenState extends State<DashboardScreen> {
               ]),
             ),
           ),
+        ),
+      );
+
+  Widget _firstTradeCard() => _cardRow(
+        onTap: _openFirstTrade,
+        margin: const EdgeInsets.fromLTRB(AppSpacing.lg, 4, AppSpacing.lg, 10),
+        border: AppColors.titanGold,
+        fill: AppColors.titanGoldSoft,
+        leading: Icon(Icons.rocket_launch_outlined, size: 26, color: AppColors.titanGold),
+        title: Text('Make your first trade', style: AppText.bodyBold),
+        subtitle: Text('It takes one tap, and it\'s demo cash, so nothing real is at risk.',
+            style: AppFonts.sans(size: 12, color: AppColors.ink3)),
+        trailing: IconButton(
+          tooltip: 'Hide this',
+          visualDensity: VisualDensity.compact,
+          icon: Icon(Icons.close_rounded, size: 18, color: AppColors.ink4),
+          onPressed: _dismissFirstTrade,
         ),
       );
 
