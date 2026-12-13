@@ -786,5 +786,9 @@ begin
 end;
 $$;
 
--- Open the current week's contest straight away.
-select public.contest_ensure_week();
+-- Open the current week's contest straight away. On a Sunday (IST) open the
+-- week that starts at midnight instead, so no contest exists that has already
+-- closed for joining.
+select public.contest_ensure_week(
+  now() + case when extract(isodow from now() at time zone 'Asia/Kolkata') = 7
+               then interval '1 day' else interval '0' end);
