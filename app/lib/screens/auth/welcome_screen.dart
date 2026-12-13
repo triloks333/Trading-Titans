@@ -51,7 +51,7 @@ class _WelcomeScreenState extends State<WelcomeScreen> {
                 child: CustomPaint(painter: _HeroPainter(AppColors.bull, AppColors.bear, AppColors.titanGold)),
               ),
               const SizedBox(height: AppSpacing.xl),
-              Text('Practise trading with ₹500 of demo cash.',
+              Text('Practise trading with ₹1,100 of demo cash.',
                   style: AppFonts.sans(size: 32, weight: FontWeight.w700, color: AppColors.ink, height: 1.1, spacing: -0.6)),
               const SizedBox(height: AppSpacing.md),
               Text('Live NSE, US and crypto prices. Zero risk. No KYC, no card — your first trade is a minute away.',
