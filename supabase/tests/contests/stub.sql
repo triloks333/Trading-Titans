@@ -1,0 +1,15 @@
+create extension if not exists pgcrypto;
+create role anon nologin; create role authenticated nologin; create role service_role nologin bypassrls;
+create schema auth;
+create function auth.uid() returns uuid language sql stable as $$ select nullif(current_setting('request.jwt.sub', true), '')::uuid $$;
+grant usage on schema auth to anon, authenticated, service_role;
+grant usage on schema public to anon, authenticated, service_role;
+create table public.profiles (id uuid primary key, email text, name text, is_admin boolean default false, created_at timestamptz default now(), total_xp integer default 0);
+create table public.quotes_cache (symbol text, market text, price numeric, updated_at timestamptz default now(), primary key(symbol, market));
+create table public.market_holidays (market text, holiday_date date, name text);
+create table public.market_special_sessions (id bigserial, market text, name text, opens_at timestamptz, closes_at timestamptz);
+create table public.notifications (id uuid primary key default gen_random_uuid(), user_id uuid, title text, body text, is_read boolean, action_type text, action_data jsonb, created_at timestamptz default now());
+create function public.league_week_start(p_at timestamptz default now()) returns timestamptz language sql immutable as $$ select (date_trunc('week', p_at at time zone 'Asia/Kolkata')) at time zone 'Asia/Kolkata'; $$;
+create function public.is_admin() returns boolean language sql stable security definer as $$ select coalesce((select is_admin from public.profiles where id = auth.uid()), false) $$;
+grant select on all tables in schema public to authenticated;
+alter default privileges in schema public grant select, insert, update, delete on tables to authenticated, service_role;
