@@ -21,7 +21,7 @@ typedef FirstTradePick = ({String symbol, String name, String market, double? sp
 /// NSE stock when NSE is open and the user picked Indian stocks, otherwise
 /// Bitcoin, which always fills, so the first trade never just sits pending.
 /// A crypto pick spends a fixed rupee amount (fractional quantity); a stock
-/// buys one share, so it must be cheap enough for the ₹500 guest balance.
+/// buys one share, so it must be cheap enough for the starting demo cash.
 FirstTradePick pickFirstTrade(List<String> markets, {DateTime? at}) {
   if (markets.contains(MarketHours.stock) && MarketHours.isOpen(MarketHours.stock, at: at)) {
     return (symbol: 'TATASTEEL', name: 'Tata Steel', market: MarketHours.stock, spend: null);
@@ -39,11 +39,15 @@ double firstTradeQuantity(FirstTradePick pick, double price) {
 
 /// Onboarding's last two screens: a pre-filled first trade, then the "you own
 /// it" screen with live P&L and the alerts ask. [onFinish] fires when the user
-/// is done, whether they traded or skipped.
+/// is done, whether they traded or skipped. Also opened from the home card
+/// for users who skipped it ([fromHome]).
 class FirstTradeFlow extends StatefulWidget {
-  const FirstTradeFlow({super.key, required this.markets, required this.onFinish});
+  const FirstTradeFlow({super.key, required this.markets, required this.onFinish, this.fromHome = false});
 
   final List<String> markets;
+
+  /// True when opened from the home screen's "finish your first trade" card.
+  final bool fromHome;
 
   /// `traded` is false when the user skipped the trade.
   final void Function({required bool traded}) onFinish;
@@ -61,13 +65,14 @@ class _FirstTradeFlowState extends State<FirstTradeFlow> {
   Order? _order;
   double? _livePrice;
   Timer? _poll;
+  bool _retried = false;
   bool _alertsOn = false;
   bool _alertsBusy = false;
 
   @override
   void initState() {
     super.initState();
-    ChurnTelemetryService.instance.recordHomeScreen('onboarding_first_trade');
+    ChurnTelemetryService.instance.recordHomeScreen(widget.fromHome ? 'home_first_trade' : 'onboarding_first_trade');
     _loadQuote();
   }
 
@@ -85,19 +90,31 @@ class _FirstTradeFlowState extends State<FirstTradeFlow> {
     try {
       final q = await SupabaseService().getQuote(_pick.symbol, _pick.market);
       if (!mounted) return;
+      if ((q == null || q.price <= 0) && _retryOnce()) return;
       setState(() {
         _quote = q;
         _loading = false;
         if (q == null || q.price <= 0) _error = 'Couldn’t load the live price. Check your connection.';
       });
     } catch (_) {
-      if (mounted) {
+      if (mounted && !_retryOnce()) {
         setState(() {
           _loading = false;
           _error = 'Couldn’t load the live price. Check your connection.';
         });
       }
     }
+  }
+
+  /// One quiet retry before showing an error: most first-load price misses
+  /// succeed a couple of seconds later. True when a retry was scheduled.
+  bool _retryOnce() {
+    if (_retried) return false;
+    _retried = true;
+    Future.delayed(const Duration(seconds: 2), () {
+      if (mounted) _loadQuote();
+    });
+    return true;
   }
 
   double get _qty => firstTradeQuantity(_pick, _quote?.price ?? 0);
@@ -176,7 +193,7 @@ class _FirstTradeFlowState extends State<FirstTradeFlow> {
   }
 
   void _skip() {
-    unawaited(AnalyticsService.log('onboarding_first_trade_skipped'));
+    unawaited(AnalyticsService.log(widget.fromHome ? 'home_first_trade_skipped' : 'onboarding_first_trade_skipped'));
     widget.onFinish(traded: false);
   }
 
@@ -263,24 +280,15 @@ class _FirstTradeFlowState extends State<FirstTradeFlow> {
             )
           else if (!_loading)
             AuthPrimaryButton(label: 'Try again', onPressed: _loadQuote),
-          const SizedBox(height: AppSpacing.sm),
-          Row(children: [
-            Expanded(
-              child: OutlinedButton(
-                onPressed: _placing ? null : _skip,
-                style: OutlinedButton.styleFrom(minimumSize: const Size.fromHeight(48)),
-                child: const Text('Pick my own'),
-              ),
-            ),
-            const SizedBox(width: AppSpacing.sm),
-            Expanded(
-              child: OutlinedButton(
-                onPressed: _placing ? null : _skip,
-                style: OutlinedButton.styleFrom(minimumSize: const Size.fromHeight(48), foregroundColor: AppColors.ink3),
-                child: const Text('Skip for now'),
-              ),
-            ),
-          ]),
+          const SizedBox(height: AppSpacing.xs),
+          // One quiet way out, so Buy is the obvious next step. It used to be two
+          // full-width buttons that both skipped; about half of new users left here.
+          TextButton(
+            onPressed: _placing ? null : _skip,
+            style: TextButton.styleFrom(minimumSize: const Size.fromHeight(44), foregroundColor: AppColors.ink4),
+            child: Text(widget.fromHome ? 'Not now' : 'Skip, I’ll look around first',
+                style: AppFonts.sans(size: 14, weight: FontWeight.w500)),
+          ),
         ]),
       ),
     ]);
@@ -363,7 +371,8 @@ class _FirstTradeFlowState extends State<FirstTradeFlow> {
       ),
       Padding(
         padding: const EdgeInsets.fromLTRB(20, AppSpacing.sm, 20, AppSpacing.lg),
-        child: AuthPrimaryButton(label: 'Go to my portfolio', onPressed: () => widget.onFinish(traded: true)),
+        child: AuthPrimaryButton(
+            label: widget.fromHome ? 'Done' : 'Go to my portfolio', onPressed: () => widget.onFinish(traded: true)),
       ),
     ]);
   }
