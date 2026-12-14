@@ -122,7 +122,10 @@ class _PortfolioScreenState extends State<PortfolioScreen> {
             underlying = h.symbol.split(' ')[0];
           }
           uniqueSymbols.add(underlying);
-        } else {
+        } else if (h.market == 'stock') {
+          // The lookup below is for Indian shares only. A crypto or commodity
+          // holding asked for as a share (BTC, GC=F) always failed, once per
+          // refresh, and its row is priced from the holding itself anyway.
           uniqueSymbols.add(h.symbol);
         }
       }
@@ -191,7 +194,10 @@ class _PortfolioScreenState extends State<PortfolioScreen> {
             underlying = h.symbol.split(' ')[0];
           }
           uniqueSymbols.add(underlying);
-        } else {
+        } else if (h.market == 'stock') {
+          // The lookup below is for Indian shares only. A crypto or commodity
+          // holding asked for as a share (BTC, GC=F) always failed, once per
+          // refresh, and its row is priced from the holding itself anyway.
           uniqueSymbols.add(h.symbol);
         }
       }
