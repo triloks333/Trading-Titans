@@ -27,6 +27,35 @@ export function extractUnderlying(symbolRaw: string): string {
   return s;
 }
 
+/** An F&O contract (`NIFTY26DECFUT`, `HDFCBANK26DEC1700CE`, `WIPRO-2026-12-29-205-CE`). */
+const DERIVATIVE_RE = /(FUT|\d(CE|PE)|-(CE|PE))$/;
+
+/**
+ * The `quotes_cache` key for a symbol the app stores (watchlist, holdings,
+ * alerts, opened screens). Mirrors `MarketService.cacheKeyFor` in the app, so
+ * the server refreshes the very row the app reads.
+ *
+ * `extractUnderlying` is right for F&O contracts but wrong for plain shares and
+ * ETFs: it cuts at the first digit, so `NV20BEES` became `NV` (a symbol that
+ * does not exist, asked for every minute) and the ETF itself was never kept
+ * fresh. Contracts still go through it, because the feed prices the underlying.
+ */
+export function quoteKey(symbolRaw: string, market: string): string {
+  let s = (symbolRaw || "").toUpperCase().trim();
+  if (market !== "stock") return s;
+  if (s.startsWith("NSE:") || s.startsWith("BSE:")) s = s.slice(4);
+  s = s.replace(/-(EQ|SM|BE|BZ)$/, "");
+  if (DERIVATIVE_RE.test(s)) return extractUnderlying(s);
+  if (!s.startsWith("^")) {
+    if (s.includes("-")) s = s.split("-")[0];
+    else if (s.includes(" ")) s = s.split(" ")[0];
+  }
+  if (s === "^NSEI" || s === "NSEI" || s === "NIFTY50") return "NIFTY";
+  if (s === "^NSEBANK" || s === "NSEBANK") return "BANKNIFTY";
+  if (s === "^BSESN" || s === "SENSEX") return "SENSEX";
+  return s;
+}
+
 /**
  * Is this market's session live right now? Crypto trades 24/7; US equities and
  * commodities follow their own sessions; everything else follows NSE.
@@ -79,12 +108,16 @@ const HOT_SYMBOL_LIMIT = 100;
  */
 export async function buildUniverse(supabase: any): Promise<UniverseEntry[]> {
   const universe = new Map<string, UniverseEntry>();
-  const add = (symbol: string | null, market: string | null): string | null => {
+  // `contract` marks a source whose rows are always F&O contracts (open F&O
+  // positions), priced off their underlying. Elsewhere `quoteKey` tells them apart.
+  const add = (symbol: string | null, market: string | null, contract = false): string | null => {
     if (!symbol) return null;
     const mkt = (market || "stock").toLowerCase();
     // Crypto perpetuals arrive as `B-BTC_USDT` from pending F&O orders; the feed
     // only knows `BTC`.
-    const sym = mkt === "crypto" ? cryptoUnderlying(symbol) : extractUnderlying(symbol);
+    const sym = mkt === "crypto"
+      ? cryptoUnderlying(symbol)
+      : contract ? extractUnderlying(symbol) : quoteKey(symbol, mkt);
     if (!sym) return null;
     const key = `${sym}\u001f${mkt}`;
     if (EXCLUDED.has(key)) return null;
@@ -104,7 +137,7 @@ export async function buildUniverse(supabase: any): Promise<UniverseEntry[]> {
   ]);
   for (const r of (watch.data ?? [])) add(r.symbol, r.market);
   for (const r of (holds.data ?? [])) add(r.symbol, r.market);
-  for (const r of (fo.data ?? [])) add(r.symbol, "stock");
+  for (const r of (fo.data ?? [])) add(r.symbol, "stock", true);
   for (const r of (alerts.data ?? [])) add(r.symbol, r.market);
   for (const r of (pend.data ?? [])) { const k = add(r.symbol, r.market); if (k) priority.add(k); }
   // `hot_symbols` may not exist yet on a database that has not run the
