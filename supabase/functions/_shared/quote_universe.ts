@@ -92,6 +92,9 @@ export const POPULAR: UniverseEntry[] = [
  * Never priced: no crypto source quotes them (XAU is gold, not a coin; LTC is
  * missing from the CoinDCX batch), so every tick would only log a failure.
  */
+/** Coins the feed prices; a hot `stock` row with one of these names is a mislabelled coin. */
+const CRYPTO_COINS = new Set(POPULAR.filter((p) => p.market === "crypto").map((p) => p.symbol));
+
 const EXCLUDED = new Set(["XAU\u001fcrypto", "LTC\u001fcrypto"]);
 
 /** How far back a symbol someone merely opened stays in the universe. */
@@ -142,7 +145,13 @@ export async function buildUniverse(supabase: any): Promise<UniverseEntry[]> {
   for (const r of (pend.data ?? [])) { const k = add(r.symbol, r.market); if (k) priority.add(k); }
   // `hot_symbols` may not exist yet on a database that has not run the
   // migration; its error is ignored and the universe is built without it.
-  for (const r of (hot.data ?? [])) add(r.symbol, r.market);
+  // The app has asked for coins as market=stock (Portfolio screen), and those
+  // land in hot_symbols too. Yahoo has no such share, so skip them here.
+  for (const r of (hot.data ?? [])) {
+    const m = (r.market || "stock").toLowerCase();
+    if (m === "stock" && CRYPTO_COINS.has(cryptoUnderlying(r.symbol ?? ""))) continue;
+    add(r.symbol, r.market);
+  }
   add("NIFTY", "stock");
   add("BANKNIFTY", "stock");
   add("SENSEX", "stock");
