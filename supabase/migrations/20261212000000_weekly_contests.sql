@@ -227,10 +227,17 @@ security definer
 set search_path to 'public', 'pg_temp'
 as $$
 declare
-  v_start timestamptz := public.league_week_start(p_at);
-  v_slug  text := to_char(p_at at time zone 'Asia/Kolkata', 'IYYY-"W"IW');
+  v_start timestamptz;
+  v_slug  text;
   v_id    uuid;
 begin
+  -- Launch week: the first Titans Cup is Week 52 (Monday 21 Dec 2026, 00:00
+  -- IST). Any earlier call returns that week, which has not started yet.
+  if p_at < timestamptz '2026-12-20 18:30:00+00' then
+    p_at := timestamptz '2026-12-20 18:30:00+00';
+  end if;
+  v_start := public.league_week_start(p_at);
+  v_slug  := to_char(p_at at time zone 'Asia/Kolkata', 'IYYY-"W"IW');
   insert into public.contests (slug, title, starts_at, ends_at, join_closes_at)
   values (v_slug,
           'Titans Cup · Week ' || ltrim(to_char(p_at at time zone 'Asia/Kolkata', 'IW'), '0'),
@@ -373,6 +380,7 @@ begin
   v_reason := case
     when v_entry.id is not null then null
     when v_uid is null then 'signed_out'
+    when now() < v_contest.starts_at then 'not_started'
     when now() > v_contest.join_closes_at then 'closed'
     when coalesce((select email from public.profiles where id = v_uid), '') = '' then 'guest'
     when public.contest_is_excluded(v_uid) then 'excluded'
@@ -786,9 +794,9 @@ begin
 end;
 $$;
 
--- Open the current week's contest straight away. On a Sunday (IST) open the
--- week that starts at midnight instead, so no contest exists that has already
--- closed for joining.
+-- Open the current week's contest straight away (before launch this is the
+-- launch week, Week 52). On a Sunday (IST) open the week that starts at
+-- midnight instead, so no contest exists that has already closed for joining.
 select public.contest_ensure_week(
   now() + case when extract(isodow from now() at time zone 'Asia/Kolkata') = 7
                then interval '1 day' else interval '0' end);

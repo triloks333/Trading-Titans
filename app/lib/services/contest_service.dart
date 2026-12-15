@@ -142,6 +142,7 @@ String contestPct(num? v) {
 
 /// Why the Join button is not offered, in words.
 String joinBlockedText(String? reason) => switch (reason) {
+      'not_started' => 'The first Titans Cup opens on Monday at midnight. Come back then to join.',
       'closed' => 'Entries closed on Thursday night. The next contest opens Monday.',
       'guest' => 'Create your account with an email to join contests.',
       'too_new' => 'New accounts can join 24 hours after sign-up.',

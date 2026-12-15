@@ -225,6 +225,8 @@ class _ContestScreenState extends State<ContestScreen> {
 
   Widget _header(Map<String, dynamic> c) {
     final ends = DateTime.tryParse(c['ends_at']?.toString() ?? '');
+    final starts = DateTime.tryParse(c['starts_at']?.toString() ?? '');
+    final upcoming = starts != null && starts.isAfter(DateTime.now());
     final entrants = (_current?['entrants'] as num?)?.toInt() ?? 0;
     return _card(
       color: AppColors.titanGoldSoft,
@@ -237,7 +239,10 @@ class _ContestScreenState extends State<ContestScreen> {
         ]),
         const SizedBox(height: AppSpacing.md),
         Row(children: [
-          _stat('Ends in', ends == null ? '–' : contestCountdown(ends.toLocal())),
+          if (upcoming)
+            _stat('Starts in', contestCountdown(starts.toLocal()))
+          else
+            _stat('Ends in', ends == null ? '–' : contestCountdown(ends.toLocal())),
           _stat('Players', '$entrants'),
           _stat('Contest cash', Money.wallet((c['starting_cash'] as num?) ?? 0)),
         ]),

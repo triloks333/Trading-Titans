@@ -11,7 +11,11 @@ grant execute on function pg_temp.expect_error(text,text) to public;
 
 delete from contests;
 insert into contests (id, slug, title, starts_at, ends_at, join_closes_at)
-values ('00000000-0000-0000-0000-0000000000c1', 'TEST', 'Titans Cup · Test', now() - interval '1 hour', now() + interval '5 days', now() + interval '1 day');
+-- Use the slug contest_ensure_week() gives for now(), so the functions that call
+-- it pick this live test contest (before launch that is the launch week, W52).
+values ('00000000-0000-0000-0000-0000000000c1',
+        to_char(greatest(now(), timestamptz '2026-12-20 18:30+00') at time zone 'Asia/Kolkata', 'IYYY-"W"IW'),
+        'Titans Cup · Test', now() - interval '1 hour', now() + interval '5 days', now() + interval '1 day');
 
 insert into profiles (id, email, name, created_at, is_admin) values
  ('00000000-0000-0000-0000-000000000001','a@x.com','Asha', now()-interval '3 days', false),
@@ -122,3 +126,39 @@ select * from contest_my_badges();
 reset role;
 set role service_role;
 select pg_temp.expect_error($q$select contest_execute_order('00000000-0000-0000-0000-000000000001','ETH','crypto','sell',0.5)$q$, '%No contest is running%');
+
+-- ── launch week (Week 52) ──
+reset role;
+delete from contest_badges; delete from contest_orders; delete from contest_positions;
+delete from contest_entries; delete from contests;
+\echo == launch guard: any call before Mon 21 Dec 00:00 IST gives Week 52
+do $$
+declare v uuid; c contests; n int;
+begin
+  v := contest_ensure_week('2026-12-16 00:00+00');
+  select * into c from contests where id = v;
+  if c.slug <> '2026-W52' or c.starts_at <> '2026-12-20 18:30+00' or c.join_closes_at <> '2026-12-24 18:29:59+00'
+     or c.ends_at <> '2026-12-27 18:30+00' or c.title <> 'Titans Cup · Week 52' then
+    raise exception 'launch week wrong: % % % % %', c.slug, c.title, c.starts_at, c.join_closes_at, c.ends_at;
+  end if;
+  if contest_ensure_week('2026-12-14 00:00+00') <> v or contest_ensure_week('2026-12-21 06:00+00') <> v then
+    raise exception 'calls before or during launch week must return Week 52';
+  end if;
+  select count(*) into n from contests;
+  if n <> 1 then raise exception 'expected 1 contest, got %', n; end if;
+  select * into c from contests where id = contest_ensure_week('2026-12-29 06:00+00');
+  if c.slug <> '2027-W01' or c.starts_at <> '2026-12-27 18:30+00' then
+    raise exception 'week after launch wrong: % %', c.slug, c.starts_at;
+  end if;
+  delete from contests where slug = '2027-W01';
+  raise notice 'OK launch week: 2026-W52 from 2026-12-20 18:30 UTC, joins close 2026-12-24 18:29:59 UTC';
+end $$;
+set role authenticated;
+do $$ begin perform set_config('request.jwt.sub','00000000-0000-0000-0000-000000000001',false); end $$;
+select contest_current()->>'can_join' as can_join, contest_current()->>'join_blocked_reason' as reason,
+       contest_current()->'contest'->>'slug' as slug;
+select pg_temp.expect_error($q$select contest_join()$q$, '%has not started%');
+reset role;
+set role service_role;
+select pg_temp.expect_error($q$select contest_execute_order('00000000-0000-0000-0000-000000000001','ETH','crypto','buy',0.5)$q$, '%No contest is running%');
+reset role;

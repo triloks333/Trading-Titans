@@ -12,11 +12,13 @@ import 'package:mobile/screens/main/compete_screen.dart';
 import 'package:mobile/screens/main/contest_screen.dart';
 import 'package:mobile/services/contest_service.dart';
 
-Map<String, dynamic> _contest() => {
+Map<String, dynamic> _contest({bool upcoming = false}) => {
       'id': 'c1',
       'slug': '2026-W51',
       'title': 'Titans Cup · Week 51',
-      'starts_at': '2026-12-13T18:30:00Z',
+      'starts_at': upcoming
+          ? DateTime.now().toUtc().add(const Duration(days: 1, hours: 2)).toIso8601String()
+          : '2026-12-13T18:30:00Z',
       'ends_at': DateTime.now().toUtc().add(const Duration(days: 2, hours: 3)).toIso8601String(),
       'join_closes_at': '2026-12-17T18:29:59Z',
       'starting_cash': 1000000,
@@ -29,8 +31,9 @@ Map<String, dynamic> _contest() => {
     };
 
 class FakeContestApi implements ContestApi {
-  FakeContestApi({this.joined = false, this.canJoin = true, this.blocked, this.orderError});
+  FakeContestApi({this.joined = false, this.canJoin = true, this.blocked, this.orderError, this.upcoming = false});
   bool joined;
+  final bool upcoming;
   final bool canJoin;
   final String? blocked;
   final String? orderError;
@@ -38,7 +41,7 @@ class FakeContestApi implements ContestApi {
 
   @override
   Future<Map<String, dynamic>> current() async => {
-        'contest': _contest(),
+        'contest': _contest(upcoming: upcoming),
         'entrants': 42,
         'can_join': !joined && canJoin,
         'join_blocked_reason': joined ? null : blocked,
@@ -116,6 +119,7 @@ void main() {
 
     test('blocked reasons and badge labels', () {
       expect(joinBlockedText('closed'), contains('Thursday'));
+      expect(joinBlockedText('not_started'), contains('Monday'));
       expect(joinBlockedText('too_new'), contains('24 hours'));
       expect(joinBlockedText(null), '');
       expect(badgeLabel('champion'), 'Champion');
@@ -159,6 +163,15 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.byKey(const Key('contest_join')), findsNothing);
       expect(find.byKey(const Key('contest_blocked')), findsOneWidget);
+    });
+
+    testWidgets('a week that has not started shows when it starts', (tester) async {
+      await tester.pumpWidget(_app(ContestScreen(api: FakeContestApi(canJoin: false, blocked: 'not_started', upcoming: true))));
+      await tester.pumpAndSettle();
+      expect(find.text('STARTS IN'), findsOneWidget);
+      expect(find.text('ENDS IN'), findsNothing);
+      expect(find.byKey(const Key('contest_join')), findsNothing);
+      expect(find.textContaining('opens on Monday'), findsOneWidget);
     });
 
     testWidgets('portfolio and rules tabs', (tester) async {
