@@ -1,0 +1,206 @@
+// Titans Cup (weekly contests): pure helpers, and the contest screen against a
+// fake ContestApi so no network is touched.
+
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:google_fonts/google_fonts.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
+
+import 'package:mobile/core/theme.dart';
+import 'package:mobile/screens/main/compete_screen.dart';
+import 'package:mobile/screens/main/contest_screen.dart';
+import 'package:mobile/services/contest_service.dart';
+
+Map<String, dynamic> _contest() => {
+      'id': 'c1',
+      'slug': '2026-W51',
+      'title': 'Titans Cup · Week 51',
+      'starts_at': '2026-12-13T18:30:00Z',
+      'ends_at': DateTime.now().toUtc().add(const Duration(days: 2, hours: 3)).toIso8601String(),
+      'join_closes_at': '2026-12-17T18:29:59Z',
+      'starting_cash': 1000000,
+      'markets': ['stock', 'crypto'],
+      'fee_bps': 10,
+      'max_position_pct': 25,
+      'min_trades': 3,
+      'max_trades': 200,
+      'status': 'open',
+    };
+
+class FakeContestApi implements ContestApi {
+  FakeContestApi({this.joined = false, this.canJoin = true, this.blocked, this.orderError});
+  bool joined;
+  final bool canJoin;
+  final String? blocked;
+  final String? orderError;
+  final orders = <Map<String, dynamic>>[];
+
+  @override
+  Future<Map<String, dynamic>> current() async => {
+        'contest': _contest(),
+        'entrants': 42,
+        'can_join': !joined && canJoin,
+        'join_blocked_reason': joined ? null : blocked,
+        'entry': joined
+            ? {'id': 'e1', 'cash': 900000, 'equity': 1019400, 'return_pct': 1.94, 'trades': 4, 'rank': 1, 'ranked_count': 3, 'qualified': true, 'disqualified': false}
+            : null,
+        'last_finished': null,
+      };
+
+  @override
+  Future<void> join(String contestId) async => joined = true;
+
+  @override
+  Future<List<Map<String, dynamic>>> board({String? contestId, int limit = 100}) async => [
+        {'rank': 1, 'name': 'Bilal', 'equity': 1019400, 'return_pct': 1.94, 'trades': 4, 'qualified': true, 'is_me': joined, 'badge': null},
+        {'rank': 2, 'name': 'Asha', 'equity': 999500, 'return_pct': -0.05, 'trades': 3, 'qualified': true, 'is_me': false, 'badge': null},
+        if (!joined) {'rank': null, 'name': 'Dev', 'equity': 1000000, 'return_pct': 0, 'trades': 1, 'qualified': false, 'is_me': true, 'badge': null},
+      ];
+
+  @override
+  Future<Map<String, dynamic>?> portfolio({String? contestId}) async => joined
+      ? {
+          'cash': 900000,
+          'equity': 1019400,
+          'positions': [
+            {'symbol': 'SOL', 'market': 'crypto', 'quantity': 15, 'avg_price': 10000, 'last_price': 10500, 'value': 157500, 'pnl': 7500},
+          ],
+          'orders': [
+            {'side': 'buy', 'symbol': 'SOL', 'market': 'crypto', 'quantity': 15, 'total': 150000},
+          ],
+        }
+      : null;
+
+  @override
+  Future<List<Map<String, dynamic>>> myBadges() async => const [];
+
+  @override
+  Future<Map<String, dynamic>> order({required String symbol, required String market, required String side, required num quantity}) async {
+    if (orderError != null) throw ContestException(orderError!);
+    orders.add({'symbol': symbol, 'market': market, 'side': side, 'quantity': quantity});
+    return {'ok': true};
+  }
+}
+
+Widget _app(Widget home) => MaterialApp(theme: AppTheme.lightTheme, home: home);
+
+void main() {
+  setUpAll(() async {
+    GoogleFonts.config.allowRuntimeFetching = false;
+    SharedPreferences.setMockInitialValues({});
+    await Supabase.initialize(url: 'http://127.0.0.1:9', anonKey: 'contest-test-key');
+  });
+
+  group('helpers', () {
+    test('countdown', () {
+      final now = DateTime.utc(2026, 12, 14, 10);
+      expect(contestCountdown(now.add(const Duration(days: 2, hours: 14, minutes: 8)), now), '2d 14h 08m');
+      expect(contestCountdown(now.subtract(const Duration(minutes: 1)), now), 'Ended');
+    });
+
+    test('percent keeps its sign', () {
+      expect(contestPct(1.938), '+1.94%');
+      expect(contestPct(-0.284), '−0.28%');
+      expect(contestPct(null), '+0.00%');
+    });
+
+    test('standing explains what is missing', () {
+      expect(contestStandingText(null), 'Join to get ranked');
+      expect(contestStandingText({'trades': 1, 'rank': null}), 'Make 2 more trades to get ranked');
+      expect(contestStandingText({'trades': 2, 'rank': null}), 'Make 1 more trade to get ranked');
+      expect(contestStandingText({'trades': 4, 'rank': 1, 'ranked_count': 3}), 'Top of the board');
+      expect(contestStandingText({'trades': 4, 'rank': 7, 'ranked_count': 120}), 'Rank 7 of 120 · top 6%');
+      expect(contestStandingText({'disqualified': true}), 'This entry was disqualified');
+    });
+
+    test('blocked reasons and badge labels', () {
+      expect(joinBlockedText('closed'), contains('Thursday'));
+      expect(joinBlockedText('too_new'), contains('24 hours'));
+      expect(joinBlockedText(null), '');
+      expect(badgeLabel('champion'), 'Champion');
+      expect(badgeLabel('top10pct'), 'Top 10%');
+    });
+
+    test('money rules match the database', () {
+      expect(positionCap(_contest()), 250000);
+      expect(buyCost(10000, 15), closeTo(150150, 0.001));
+    });
+
+    test('server error text is unwrapped', () {
+      expect(serverErrorMessage({'error': 'Indian stocks trade only while the market is open'}), 'Indian stocks trade only while the market is open');
+      expect(serverErrorMessage('{"error":"Not enough contest cash"}'), 'Not enough contest cash');
+      expect(serverErrorMessage(null), 'Order failed. Please try again.');
+    });
+  });
+
+  group('screen', () {
+    testWidgets('not joined: header, join, then entry card', (tester) async {
+      final api = FakeContestApi();
+      await tester.pumpWidget(_app(ContestScreen(api: api)));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Titans Cup · Week 51'), findsOneWidget);
+      expect(find.text('42'), findsOneWidget);
+      expect(find.byKey(const Key('contest_join')), findsOneWidget);
+      // Unranked caller is still shown to themselves.
+      expect(find.text('Dev (you)'), findsOneWidget);
+
+      await tester.tap(find.byKey(const Key('contest_join')));
+      await tester.pumpAndSettle();
+      expect(api.joined, isTrue);
+      expect(find.byKey(const Key('contest_trade')), findsOneWidget);
+      expect(find.text('Top of the board'), findsOneWidget);
+      expect(find.text('Bilal (you)'), findsOneWidget);
+    });
+
+    testWidgets('blocked join shows the reason instead of a button', (tester) async {
+      await tester.pumpWidget(_app(ContestScreen(api: FakeContestApi(canJoin: false, blocked: 'closed'))));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('contest_join')), findsNothing);
+      expect(find.byKey(const Key('contest_blocked')), findsOneWidget);
+    });
+
+    testWidgets('portfolio and rules tabs', (tester) async {
+      await tester.pumpWidget(_app(ContestScreen(api: FakeContestApi(joined: true))));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('My trades'));
+      await tester.pumpAndSettle();
+      expect(find.text('SOL'), findsOneWidget);
+      await tester.scrollUntilVisible(find.textContaining('Bought 15'), 200);
+      expect(find.textContaining('Bought 15'), findsOneWidget);
+
+      await tester.scrollUntilVisible(find.text('Rules'), -200);
+      await tester.tap(find.text('Rules'));
+      await tester.pumpAndSettle();
+      await tester.scrollUntilVisible(find.textContaining('no real money'), 200);
+      expect(find.textContaining('no real money'), findsOneWidget);
+    });
+
+    testWidgets('sell from a holding shows the server refusal', (tester) async {
+      final api = FakeContestApi(joined: true, orderError: 'You only hold 15 SOL');
+      await tester.pumpWidget(_app(ContestScreen(api: api)));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('My trades'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('SOL'));
+      await tester.pumpAndSettle();
+      expect(find.text('Contest trade'), findsOneWidget);
+      await tester.enterText(find.byKey(const Key('contest_qty')), '20');
+      await tester.pump();
+      await tester.tap(find.byKey(const Key('contest_submit')));
+      await tester.pumpAndSettle();
+      expect(find.text('You only hold 15 SOL'), findsOneWidget);
+      expect(api.orders, isEmpty);
+    });
+
+    testWidgets('league tab shows the cup banner only on This week', (tester) async {
+      await tester.pumpWidget(_app(CompeteScreen(loader: (s) async => const [])));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('titans_cup_banner')), findsOneWidget);
+      await tester.tap(find.text('All-time'));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('titans_cup_banner')), findsNothing);
+    });
+  });
+}

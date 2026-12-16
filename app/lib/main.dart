@@ -4,6 +4,8 @@ import 'package:provider/provider.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'core/theme.dart';
 import 'core/supabase_config.dart';
+import 'core/sentry_setup.dart';
+import 'package:sentry_flutter/sentry_flutter.dart';
 import 'services/auth_service.dart';
 import 'services/theme_service.dart';
 import 'screens/auth/welcome_screen.dart';
@@ -23,6 +25,7 @@ import 'screens/auth/onboarding_screen.dart';
 import 'screens/main/convert_account_screen.dart';
 import 'package:firebase_analytics/firebase_analytics.dart';
 import 'services/price_store.dart';
+import 'core/unknown_route_sink.dart';
 
 Future<void> main() async {
   ChurnTelemetryService.processStart = DateTime.now();
@@ -42,7 +45,10 @@ Future<void> main() async {
   // Live prices over Realtime; off while backgrounded or when the
   // `realtime_prices_enabled` flag is false.
   PriceStore.instance.start();
-  runApp(const TradingTitansApp());
+  // Last, after Firebase, so Sentry chains onto the Crashlytics handlers.
+  await startWithSentry(
+    () => runApp(SentryWidget(child: const TradingTitansApp())),
+  );
 }
 
 /// Refreshes the DB-backed flags and advances the daily login streak.
@@ -190,8 +196,17 @@ class TradingTitansApp extends StatelessWidget {
               ),
             ),
             home: AppLifecycleGate(child: homeWidget),
+            // The app has no named routes, but Android still hands deep links
+            // (the Google sign-in callback, com.kwm.tradingtitans://login-callback)
+            // to the Navigator as a route name. With no onUnknownRoute that hit a
+            // null check inside WidgetsApp and crashed the app: the top crash in
+            // Crashlytics (2.0.5 to 2.0.7). Supabase reads the callback itself, so
+            // any such route is swallowed and the current screen stays put.
+            onUnknownRoute: (settings) => UnknownRouteSink(settings),
             navigatorObservers: [
               ChurnTelemetryNavigatorObserver(),
+              // Screen-load traces for Sentry; a no-op when Sentry is off.
+              SentryNavigatorObserver(),
               if (FirebaseService.instance.isInitialized)
                 FirebaseAnalyticsObserver(analytics: FirebaseAnalytics.instance),
             ],
