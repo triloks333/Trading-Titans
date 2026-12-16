@@ -4,6 +4,8 @@ import 'package:provider/provider.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'core/theme.dart';
 import 'core/supabase_config.dart';
+import 'core/sentry_setup.dart';
+import 'package:sentry_flutter/sentry_flutter.dart';
 import 'services/auth_service.dart';
 import 'services/theme_service.dart';
 import 'screens/auth/welcome_screen.dart';
@@ -43,7 +45,10 @@ Future<void> main() async {
   // Live prices over Realtime; off while backgrounded or when the
   // `realtime_prices_enabled` flag is false.
   PriceStore.instance.start();
-  runApp(const TradingTitansApp());
+  // Last, after Firebase, so Sentry chains onto the Crashlytics handlers.
+  await startWithSentry(
+    () => runApp(SentryWidget(child: const TradingTitansApp())),
+  );
 }
 
 /// Refreshes the DB-backed flags and advances the daily login streak.
@@ -200,6 +205,8 @@ class TradingTitansApp extends StatelessWidget {
             onUnknownRoute: (settings) => UnknownRouteSink(settings),
             navigatorObservers: [
               ChurnTelemetryNavigatorObserver(),
+              // Screen-load traces for Sentry; a no-op when Sentry is off.
+              SentryNavigatorObserver(),
               if (FirebaseService.instance.isInitialized)
                 FirebaseAnalyticsObserver(analytics: FirebaseAnalytics.instance),
             ],
