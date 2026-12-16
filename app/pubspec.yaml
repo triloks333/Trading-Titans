@@ -60,6 +60,9 @@ dependencies:
   firebase_messaging: ^15.0.1
   firebase_remote_config: ^5.0.1
   firebase_performance: ^0.10.1+10
+  # Crash reports, traces and logs, alongside Crashlytics. 9.x supports Dart 3.5+;
+  # 10.x needs Dart 3.12.
+  sentry_flutter: ^9.30.2
   razorpay_flutter: ^1.4.7
 
 dev_dependencies:
