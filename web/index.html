@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <!-- Absolute on purpose: Vite leaves public-root URLs alone, and under
+         /app this resolves to the marketing site's logo, which is served from the
+         same domain. There is no web/public directory, so /favicon.png was simply
+         a 404 before. -->
+    <link rel="icon" type="image/svg+xml" href="/logo.svg" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Trading Titans — Trade Bold. Lose Nothing.</title>
+    <meta
+      name="description"
+      content="Practise the stock market with real NSE, BSE, US and crypto prices using virtual money. Nothing to lose."
+    />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&display=swap"
+      rel="stylesheet"
+    />
+    <!-- GA4 loader served by the marketing site on the same domain; see
+         website/api/analytics.js. Absent on trading-titans-web.vercel.app,
+         where it 404s harmlessly. -->
+    <script defer src="/api/analytics"></script>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>
