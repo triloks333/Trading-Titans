@@ -11,6 +11,21 @@ entry here, at the top, before arming.
 
 ---
 
+## 2.0.9 (versionCode 69)
+
+Titans Cup weekly contests (server side live 16 Dec: tables, settle job, contest-order function), the unknown route crash fix, and Sentry crash, trace and log reporting alongside Crashlytics. Built from 2.0.8 (68) + Sentry; replaces 2.0.8, which was never published.
+
+### Play Store "What's new" (paste this)
+
+```
+• New: Titans Cup! A free weekly contest where everyone starts with the same ₹10,00,000 of contest cash
+• Trade Indian stocks and crypto, climb the live leaderboard and win badges
+• Fixed a crash some of you were seeing
+• Better crash reporting, so we can find and fix problems faster
+```
+
+---
+
 ## 2.0.7 (versionCode 67)
 
 Pro now has unlimited F&O trades (was 25 a month); free stays at 3, Titan unchanged. Server limit changed in plan_limit() (migration 20261130090000) and place-order's refusal text; app plan cards and the Pro pass pop-up say "Unlimited F&O trades". Built from test-apk (2.0.6) + this change.
