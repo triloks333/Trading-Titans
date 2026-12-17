@@ -72,7 +72,13 @@ void _trackSignedInUser() {
   try {
     final auth = Supabase.instance.client.auth;
     _setUser(auth.currentUser?.id);
-    auth.onAuthStateChange.listen((data) => _setUser(data.session?.user.id));
+    auth.onAuthStateChange.listen(
+      (data) => _setUser(data.session?.user.id),
+      // The auth stream also carries errors, such as an expired email link.
+      // AuthService handles those; without this they escaped as uncaught
+      // errors and were filed as fatal crashes.
+      onError: (Object _) {},
+    );
   } catch (_) {
     // Supabase not ready: reports still go out, just without a user id.
   }
