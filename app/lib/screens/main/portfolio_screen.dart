@@ -30,6 +30,7 @@ import '../../services/nav_tab_service.dart';
 import '../../services/theme_service.dart';
 import 'package:provider/provider.dart';
 import 'options_risk_screen.dart';
+import '../../widgets/reaction_snack_bar.dart';
 
 /// Today's move of the last traded price against the previous close, in %.
 double ltpDayChangePct(Holding h) {
@@ -520,17 +521,12 @@ class _PortfolioScreenState extends State<PortfolioScreen> {
     final r = await ActionReactionEngine.instance
         .onTradeClosed(symbol: symbol, pnl: pnl, walletAfter: auth.user?.walletBalance ?? 0, pnlPct: pnlPct);
     if (r == null || !mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-      content: Text(r.text),
-      duration: const Duration(seconds: 8),
-      action: r.action == null
-          ? null
-          : SnackBarAction(
-              label: r.actionLabel!,
-              onPressed: () => Navigator.of(context).push(MaterialPageRoute(
-                  builder: (_) => r.action == 'autopsy' ? const AutopsyScreen() : const SubscribeScreen())),
-            ),
-    ));
+    showReactionSnackBar(
+      context,
+      text: r.text,
+      actionLabel: r.action == null ? null : r.actionLabel,
+      destination: r.action == null ? null : (_) => r.action == 'autopsy' ? const AutopsyScreen() : const SubscribeScreen(),
+    );
   }
 
   Future<void> _openFo(FoPosition pos) async {

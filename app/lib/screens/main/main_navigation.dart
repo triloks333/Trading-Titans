@@ -30,6 +30,7 @@ import 'compete_screen.dart';
 import 'profile_screen.dart';
 import 'autopsy_screen.dart';
 import 'convert_account_screen.dart';
+import '../../widgets/reaction_snack_bar.dart';
 
 class MainNavigation extends StatefulWidget {
   const MainNavigation({super.key});
@@ -122,17 +123,12 @@ class _MainNavigationState extends State<MainNavigation> {
     if (r == null || !mounted) return;
     if (r.key == 'crash_apology') await auth.refreshUser();
     if (!mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-      content: Text(r.text),
-      duration: const Duration(seconds: 8),
-      action: r.action == null
-          ? null
-          : SnackBarAction(
-              label: r.actionLabel!,
-              onPressed: () => Navigator.of(context).push(MaterialPageRoute(
-                  builder: (_) => r.action == 'convert' ? const ConvertAccountScreen() : const AutopsyScreen())),
-            ),
-    ));
+    showReactionSnackBar(
+      context,
+      text: r.text,
+      actionLabel: r.action == null ? null : r.actionLabel,
+      destination: r.action == null ? null : (_) => r.action == 'convert' ? const ConvertAccountScreen() : const AutopsyScreen(),
+    );
   }
 
   /// Whether the profile has a saved mobile number (for the funnel metrics).
