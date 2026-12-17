@@ -34,7 +34,23 @@ const String kBannedAccountMessage =
     'exploiting features.\n\nIf you believe this is incorrect, email us at '
     '${AppConstants.supportEmail} and we will look into it.';
 
+/// Shown when someone opens a sign-in, confirmation or password reset email
+/// link that has expired or was already used. Supabase reports these only as an
+/// error on the auth stream, so without this the app did nothing at all.
+const String kExpiredEmailLinkMessage =
+    'This email link has expired or was already used. Please ask for a new one '
+    'from the app and open the newest email.';
+
+/// True for Supabase's "Email link is invalid or has expired" callback error
+/// (`error_code=otp_expired`, `error=access_denied`).
+bool isExpiredEmailLinkError(Object? error) {
+  if (error is! AuthException) return false;
+  if (error.statusCode == 'otp_expired' || error.code == 'otp_expired') return true;
+  return error.message.toLowerCase().contains('link is invalid or has expired');
+}
+
 String mapAuthException(dynamic error) {
+  if (isExpiredEmailLinkError(error)) return kExpiredEmailLinkMessage;
   if (error is AuthException) {
     final message = error.message.toLowerCase();
     // Checked first, and on both signals. `code` is authoritative but is only
@@ -498,7 +514,10 @@ class AuthService extends ChangeNotifier {
     try {
       converting = (await SharedPreferences.getInstance()).getBool('pending_conversion') == true;
     } catch (_) {}
-    if (!converting) return;
+    if (!converting) {
+      if (isExpiredEmailLinkError(e)) _showAuthLinkMessage(kExpiredEmailLinkMessage);
+      return;
+    }
     await _setConversionPending(false);
     final message = e is AuthException ? e.message : e.toString();
     if (message.toLowerCase().contains('already linked')) {
@@ -514,6 +533,26 @@ class AuthService extends ChangeNotifier {
     }
     conversionError = mapConversionException(e);
     notifyListeners();
+  }
+
+  /// Tells the user why an email link did nothing. Best-effort: if no screen
+  /// is up yet there is nothing to show it on, and the error is still logged.
+  void _showAuthLinkMessage(String message) {
+    final context = navigatorKey.currentContext;
+    if (context == null) return;
+    unawaited(showDialog<void>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('Link expired'),
+        content: Text(message),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(),
+            child: const Text('OK'),
+          ),
+        ],
+      ),
+    ));
   }
 
   Future<void> login(String email, String password) async {
