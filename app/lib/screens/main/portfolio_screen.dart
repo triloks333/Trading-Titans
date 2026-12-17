@@ -520,6 +520,10 @@ class _PortfolioScreenState extends State<PortfolioScreen> {
     final r = await ActionReactionEngine.instance
         .onTradeClosed(symbol: symbol, pnl: pnl, walletAfter: auth.user?.walletBalance ?? 0, pnlPct: pnlPct);
     if (r == null || !mounted) return;
+    // Read the navigator now: the snackbar stays up for 8 seconds, and by the
+    // time its button is tapped this screen may be gone (rotation, tab switch,
+    // sign-out), so reading `context` inside onPressed crashed.
+    final navigator = Navigator.of(context);
     ScaffoldMessenger.of(context).showSnackBar(SnackBar(
       content: Text(r.text),
       duration: const Duration(seconds: 8),
@@ -527,8 +531,11 @@ class _PortfolioScreenState extends State<PortfolioScreen> {
           ? null
           : SnackBarAction(
               label: r.actionLabel!,
-              onPressed: () => Navigator.of(context).push(MaterialPageRoute(
-                  builder: (_) => r.action == 'autopsy' ? const AutopsyScreen() : const SubscribeScreen())),
+              onPressed: () {
+                if (!navigator.mounted) return;
+                navigator.push(MaterialPageRoute(
+                    builder: (_) => r.action == 'autopsy' ? const AutopsyScreen() : const SubscribeScreen()));
+              },
             ),
     ));
   }

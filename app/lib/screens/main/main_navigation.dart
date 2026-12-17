@@ -122,6 +122,10 @@ class _MainNavigationState extends State<MainNavigation> {
     if (r == null || !mounted) return;
     if (r.key == 'crash_apology') await auth.refreshUser();
     if (!mounted) return;
+    // Read the navigator now: the snackbar stays up for 8 seconds, and by the
+    // time its button is tapped this screen may be gone (rotation, tab switch,
+    // sign-out), so reading `context` inside onPressed crashed.
+    final navigator = Navigator.of(context);
     ScaffoldMessenger.of(context).showSnackBar(SnackBar(
       content: Text(r.text),
       duration: const Duration(seconds: 8),
@@ -129,8 +133,11 @@ class _MainNavigationState extends State<MainNavigation> {
           ? null
           : SnackBarAction(
               label: r.actionLabel!,
-              onPressed: () => Navigator.of(context).push(MaterialPageRoute(
-                  builder: (_) => r.action == 'convert' ? const ConvertAccountScreen() : const AutopsyScreen())),
+              onPressed: () {
+                if (!navigator.mounted) return;
+                navigator.push(MaterialPageRoute(
+                    builder: (_) => r.action == 'convert' ? const ConvertAccountScreen() : const AutopsyScreen()));
+              },
             ),
     ));
   }
