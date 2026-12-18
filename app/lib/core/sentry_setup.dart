@@ -4,6 +4,8 @@ import 'package:flutter/foundation.dart';
 import 'package:sentry_flutter/sentry_flutter.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
+import '../services/firebase_service.dart';
+
 /// Where crash reports go. Same pattern as `supabase_config.dart`: a build can
 /// override it with `--dart-define=SENTRY_DSN=...`, and `--dart-define=SENTRY_DSN=`
 /// (empty) turns Sentry off. A DSN only lets an app send events to the project;
@@ -40,6 +42,20 @@ void configureSentryOptions(
   // by id only (see [_trackSignedInUser]).
   options.sendDefaultPii = false;
   options.attachScreenshot = false;
+  options.beforeSend = sentryBeforeSend;
+}
+
+/// Files dropped connections and other passing network failures as warnings,
+/// not fatal crashes, the same split Crashlytics already makes. An offline
+/// tablet refreshing its sign-in in the background filed one evening of such
+/// "crashes" (Sentry TRADING-TITANS-4 and -6); the app kept running each time.
+SentryEvent? sentryBeforeSend(SentryEvent event, Hint hint) {
+  final error = event.throwable;
+  if (error != null && FirebaseService.isTransientNetworkError(error)) {
+    event.level = SentryLevel.warning;
+    event.tags = {...?event.tags, 'transient_network': 'yes'};
+  }
+  return event;
 }
 
 /// Starts Sentry, then runs the app inside it. When no DSN is set it just runs
