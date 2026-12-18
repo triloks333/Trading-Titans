@@ -67,7 +67,7 @@ void main() {
     addTearDown(tester.view.reset);
     await tester.pumpWidget(MaterialApp(
       theme: AppTheme.darkTheme,
-      home: CompeteScreen(loader: (s) async {
+      home: CompeteScreen(initialView: CompeteView.league, loader: (s) async {
         scopes.add(s);
         return _board();
       }),
@@ -100,7 +100,7 @@ void main() {
   testWidgets('friends with nobody ranked explains who counts', (tester) async {
     await tester.pumpWidget(MaterialApp(
       theme: AppTheme.darkTheme,
-      home: CompeteScreen(loader: (s) async => s == 'friends' ? [_r(null, 'me', 0, trades: 0, me: true)] : _board()),
+      home: CompeteScreen(initialView: CompeteView.league, loader: (s) async => s == 'friends' ? [_r(null, 'me', 0, trades: 0, me: true)] : _board()),
     ));
     await tester.pumpAndSettle();
     await tester.tap(find.bySemanticsLabel('Friends'));

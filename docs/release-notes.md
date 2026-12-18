@@ -11,6 +11,23 @@ entry here, at the top, before arming.
 
 ---
 
+## 2.1.1 (versionCode 71)
+
+Day 2 of the 100-ideas plan, built on 2.1.0 (70). Titans Cup card on Home with a live countdown (idea 31) and Join right on the card (idea 32); plain reasons when an account can't join, and team accounts see the Cup as a preview (idea 33); the Compete tab now opens on the Titans Cup with the Weekly League one tap away (idea 36). Minimum version stays 2.0.9: do not raise the hard minimum for this release. If 2.1.0 is published first, drop its three lines (first trade, expired link, reminders) from the copy below.
+
+### Play Store "What's new" (paste this)
+
+```
+• Titans Cup is now on your Home screen, with a countdown and a one-tap Join button
+• The Compete tab opens on the Titans Cup, with the Weekly League one tap away
+• Your first trade is now simpler: one big Buy button and a quick way back if you skip it
+• If a sign-in email link has expired, the app now tells you and helps you get a new one
+• Titans Cup reminders so you never miss the weekly entry deadline
+• Small fixes and improvements
+```
+
+---
+
 ## 2.1.0 (versionCode 70)
 
 Day 1 of the 100-ideas plan. Easier guided first trade with a "Make your first trade" home card (PR 21, idea 1) and the expired email link dialog that also stops Sentry TRADING-TITANS-1 (PR 27). Built from 2.0.9 (69). Minimum version stays 2.0.9: do not raise the hard minimum for this release. Server items live 17 Dec, no app change: daily push cap (idea 66), Thursday Cup closing push (idea 22), day-2 nudge (idea 6).

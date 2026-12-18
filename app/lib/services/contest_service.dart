@@ -134,6 +134,17 @@ String contestCountdown(DateTime end, [DateTime? now]) {
   return '${d.inDays}d ${(d.inHours % 24).toString().padLeft(2, '0')}h ${(d.inMinutes % 60).toString().padLeft(2, '0')}m';
 }
 
+/// The countdown line on the Home Cup card: time left to enter while entries
+/// are open and the caller is not in yet, otherwise time left in the contest.
+String cupCountdownLine(Map<String, dynamic> contest, {bool joined = false, DateTime? now}) {
+  final t = now ?? DateTime.now();
+  final closes = DateTime.tryParse(contest['join_closes_at']?.toString() ?? '');
+  final ends = DateTime.tryParse(contest['ends_at']?.toString() ?? '');
+  if (!joined && closes != null && closes.isAfter(t)) return 'Entries close in ${contestCountdown(closes, t)}';
+  if (ends != null && ends.isAfter(t)) return 'Ends in ${contestCountdown(ends, t)}';
+  return 'Ended';
+}
+
 /// "+1.94%" / "−0.28%".
 String contestPct(num? v) {
   final x = (v ?? 0).toDouble();
@@ -145,7 +156,7 @@ String joinBlockedText(String? reason) => switch (reason) {
       'closed' => 'Entries closed on Thursday night. The next contest opens Monday.',
       'guest' => 'Create your account with an email to join contests.',
       'too_new' => 'New accounts can join 24 hours after sign-up.',
-      'excluded' => 'Team accounts cannot join contests.',
+      'excluded' => "Team accounts can't enter the Cup. You're seeing it as a preview: the board and the rules work, joining and trading don't.",
       'signed_out' => 'Sign in to join the contest.',
       _ => '',
     };

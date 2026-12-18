@@ -11,6 +11,7 @@ import 'package:mobile/core/theme.dart';
 import 'package:mobile/screens/main/compete_screen.dart';
 import 'package:mobile/screens/main/contest_screen.dart';
 import 'package:mobile/services/contest_service.dart';
+import 'package:mobile/widgets/home_cup_card.dart';
 
 Map<String, dynamic> _contest() => {
       'id': 'c1',
@@ -83,6 +84,11 @@ class FakeContestApi implements ContestApi {
   }
 }
 
+class _FailingContestApi extends FakeContestApi {
+  @override
+  Future<Map<String, dynamic>> current() async => throw ContestException('offline');
+}
+
 Widget _app(Widget home) => MaterialApp(theme: AppTheme.lightTheme, home: home);
 
 void main() {
@@ -122,6 +128,16 @@ void main() {
       expect(badgeLabel('top10pct'), 'Top 10%');
     });
 
+    test('home countdown: entries first, then the contest end', () {
+      final c = {'join_closes_at': '2026-12-17T18:29:59Z', 'ends_at': '2026-12-20T18:29:59Z'};
+      final wed = DateTime.utc(2026, 12, 16, 18, 29, 59);
+      expect(cupCountdownLine(c, now: wed), 'Entries close in 1d 00h 00m');
+      expect(cupCountdownLine(c, joined: true, now: wed), 'Ends in 4d 00h 00m');
+      expect(cupCountdownLine(c, now: DateTime.utc(2026, 12, 18, 18, 29, 59)), 'Ends in 2d 00h 00m');
+      expect(cupCountdownLine(c, now: DateTime.utc(2026, 12, 21)), 'Ended');
+      expect(joinBlockedText('excluded'), contains('preview'));
+    });
+
     test('money rules match the database', () {
       expect(positionCap(_contest()), 250000);
       expect(buyCost(10000, 15), closeTo(150150, 0.001));
@@ -131,6 +147,56 @@ void main() {
       expect(serverErrorMessage({'error': 'Indian stocks trade only while the market is open'}), 'Indian stocks trade only while the market is open');
       expect(serverErrorMessage('{"error":"Not enough contest cash"}'), 'Not enough contest cash');
       expect(serverErrorMessage(null), 'Order failed. Please try again.');
+    });
+  });
+
+  group('home card', () {
+    Widget home(ContestApi api) => _app(Scaffold(
+          body: ListView(children: [HomeCupCard(api: api, now: () => DateTime.utc(2026, 12, 16, 18, 29, 59))]),
+        ));
+
+    testWidgets('countdown and one-tap join right on the card', (tester) async {
+      final api = FakeContestApi();
+      await tester.pumpWidget(home(api));
+      await tester.pumpAndSettle();
+      expect(find.text('Titans Cup · Week 51'), findsOneWidget);
+      expect(find.text('Entries close in 1d 00h 00m'), findsOneWidget);
+      expect(find.textContaining('42 players'), findsOneWidget);
+
+      await tester.tap(find.byKey(const Key('home_cup_join')));
+      await tester.pumpAndSettle();
+      expect(api.joined, isTrue);
+      expect(find.byKey(const Key('home_cup_join')), findsNothing);
+      expect(find.text('Top of the board'), findsOneWidget);
+      expect(find.text("You're in. Your contest cash is ready."), findsOneWidget);
+    });
+
+    testWidgets('blocked accounts get the reason in words', (tester) async {
+      await tester.pumpWidget(home(FakeContestApi(canJoin: false, blocked: 'closed')));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('home_cup_join')), findsNothing);
+      expect(find.textContaining('Thursday'), findsOneWidget);
+    });
+
+    testWidgets('team accounts see a preview tag', (tester) async {
+      await tester.pumpWidget(home(FakeContestApi(canJoin: false, blocked: 'excluded')));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('home_cup_preview')), findsOneWidget);
+      expect(find.byKey(const Key('home_cup_blocked')), findsOneWidget);
+    });
+
+    testWidgets('hides itself when the contest cannot load', (tester) async {
+      await tester.pumpWidget(home(_FailingContestApi()));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('home_cup_card')), findsNothing);
+    });
+
+    testWidgets('tapping the card opens the Cup', (tester) async {
+      await tester.pumpWidget(home(FakeContestApi(joined: true)));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('home_cup_standing')));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('contest_trade')), findsOneWidget);
     });
   });
 
@@ -194,13 +260,38 @@ void main() {
       expect(api.orders, isEmpty);
     });
 
-    testWidgets('league tab shows the cup banner only on This week', (tester) async {
-      await tester.pumpWidget(_app(CompeteScreen(loader: (s) async => const [])));
+    testWidgets('team accounts see the Cup as a preview', (tester) async {
+      await tester.pumpWidget(_app(ContestScreen(api: FakeContestApi(canJoin: false, blocked: 'excluded'))));
       await tester.pumpAndSettle();
-      expect(find.byKey(const Key('titans_cup_banner')), findsOneWidget);
-      await tester.tap(find.text('All-time'));
+      expect(find.byKey(const Key('contest_preview')), findsOneWidget);
+      expect(find.byKey(const Key('contest_join')), findsNothing);
+      expect(find.textContaining('preview'), findsOneWidget);
+    });
+
+    testWidgets('Compete tab opens on the Cup and switches to the League', (tester) async {
+      final scopes = <String>[];
+      await tester.pumpWidget(_app(CompeteScreen(
+        contestApi: FakeContestApi(),
+        loader: (s) async {
+          scopes.add(s);
+          return const [];
+        },
+      )));
       await tester.pumpAndSettle();
-      expect(find.byKey(const Key('titans_cup_banner')), findsNothing);
+      expect(find.text('Titans Cup · Week 51'), findsOneWidget);
+      expect(find.byKey(const Key('contest_join')), findsOneWidget);
+      // The league board is not fetched until it is opened.
+      expect(scopes, isEmpty);
+
+      await tester.tap(find.byKey(const Key('compete_view_league')));
+      await tester.pumpAndSettle();
+      expect(scopes, ['week']);
+      expect(find.byKey(const Key('contest_join')), findsNothing);
+      expect(find.textContaining('ranked by realised P&L %'), findsOneWidget);
+
+      await tester.tap(find.byKey(const Key('compete_view_cup')));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('contest_join')), findsOneWidget);
     });
   });
 }

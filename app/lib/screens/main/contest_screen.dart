@@ -9,49 +9,15 @@ import '../../services/market_service.dart';
 import '../../widgets/error_state.dart';
 import '../../widgets/skeleton.dart';
 
-/// Entry point shown on the Weekly League tab. Static on purpose: the league
-/// screen should not wait on, or fail because of, the contest backend.
-class TitansCupBanner extends StatelessWidget {
-  const TitansCupBanner({super.key, this.api});
-  final ContestApi? api;
-
-  @override
-  Widget build(BuildContext context) => Padding(
-        padding: const EdgeInsets.fromLTRB(AppSpacing.lg, AppSpacing.md, AppSpacing.lg, 0),
-        child: Material(
-          color: AppColors.titanGoldSoft,
-          borderRadius: BorderRadius.circular(AppRadius.md),
-          child: InkWell(
-            key: const Key('titans_cup_banner'),
-            borderRadius: BorderRadius.circular(AppRadius.md),
-            onTap: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => ContestScreen(api: api))),
-            child: Container(
-              padding: const EdgeInsets.all(AppSpacing.md),
-              decoration: BoxDecoration(
-                borderRadius: BorderRadius.circular(AppRadius.md),
-                border: Border.all(color: AppColors.titanGold),
-              ),
-              child: Row(children: [
-                Icon(Icons.emoji_events_rounded, color: AppColors.titanGold),
-                const SizedBox(width: AppSpacing.md),
-                Expanded(
-                  child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                    Text('Titans Cup', style: AppText.bodyBold),
-                    const SizedBox(height: 2),
-                    Text('Same fresh contest cash for everyone. Free, weekly, badges and XP.', style: AppText.bodySmall),
-                  ]),
-                ),
-                Icon(Icons.chevron_right_rounded, color: AppColors.ink4),
-              ]),
-            ),
-          ),
-        ),
-      );
-}
-
+/// The Titans Cup: header with countdown, join or your entry, then the
+/// leaderboard, your trades and the rules. Pushed on its own, or drawn inside
+/// the Compete tab with [embedded].
 class ContestScreen extends StatefulWidget {
-  const ContestScreen({super.key, this.api});
+  const ContestScreen({super.key, this.api, this.embedded = false});
   final ContestApi? api;
+
+  /// Drawn inside another screen (the Compete tab): no app bar of its own.
+  final bool embedded;
 
   @override
   State<ContestScreen> createState() => _ContestScreenState();
@@ -163,11 +129,14 @@ class _ContestScreenState extends State<ContestScreen> {
 
   @override
   Widget build(BuildContext context) {
+    if (widget.embedded) return _body();
     return Scaffold(
       appBar: AppBar(title: const Text('Titans Cup')),
       body: SafeArea(child: _body()),
     );
   }
+
+  bool get _isPreview => _entry == null && _current?['join_blocked_reason'] == 'excluded';
 
   Widget _body() {
     if (_loading) return const ListSkeleton();
@@ -234,6 +203,13 @@ class _ContestScreenState extends State<ContestScreen> {
           Icon(Icons.emoji_events_rounded, color: AppColors.titanGold),
           const SizedBox(width: AppSpacing.sm),
           Expanded(child: Text(c['title']?.toString() ?? 'Titans Cup', style: AppText.cardTitle)),
+          if (_isPreview)
+            Container(
+              key: const Key('contest_preview'),
+              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+              decoration: AppCard.badge(AppColors.pureWhite),
+              child: Text('PREVIEW', style: AppText.badge.copyWith(color: AppColors.ink3)),
+            ),
         ]),
         const SizedBox(height: AppSpacing.md),
         Row(children: [
@@ -272,7 +248,7 @@ class _ContestScreenState extends State<ContestScreen> {
             ),
           )
         else
-          Text(blocked, key: const Key('contest_blocked'), style: AppText.bodySmall),
+          Text(blocked, key: const Key('contest_blocked'), style: AppText.body),
       ]),
     );
   }

@@ -16,6 +16,7 @@ import '../../services/plan_service.dart';
 import '../../widgets/trader_sheet.dart';
 import '../../widgets/upgrade_sheet.dart';
 import 'contest_screen.dart';
+import '../../services/contest_service.dart';
 import '../../services/action_reaction_engine.dart';
 
 /// The letter in a row's avatar. Names are user input, so blank, whitespace-only
@@ -63,12 +64,23 @@ String leagueGapLabel(List<Map<String, dynamic>> rows, Map<String, dynamic>? me)
 
 typedef LeagueLoader = Future<List<Map<String, dynamic>>> Function(String scope);
 
-/// The Weekly League: realised return %, resets Monday 00:00 IST, top 10 paid.
+/// The two boards on the Compete tab.
+enum CompeteView { cup, league }
+
+/// The Compete tab. Opens on the Titans Cup (the weekly contest); the Weekly
+/// League (realised return %, resets Monday 00:00 IST, top 10 paid) is one tap
+/// away on the same screen.
 class CompeteScreen extends StatefulWidget {
-  const CompeteScreen({super.key, this.loader});
+  const CompeteScreen({super.key, this.loader, this.contestApi, this.initialView = CompeteView.cup});
 
   /// Replaces the `league_board` call (tests).
   final LeagueLoader? loader;
+
+  /// Replaces the contest backend (tests).
+  final ContestApi? contestApi;
+
+  /// Which board shows first.
+  final CompeteView initialView;
 
   @override
   State<CompeteScreen> createState() => _CompeteScreenState();
@@ -77,6 +89,7 @@ class CompeteScreen extends StatefulWidget {
 class _CompeteScreenState extends State<CompeteScreen> {
   static const _scopes = {'This week': 'week', 'Pro': 'paid', 'All-time': 'all', 'Friends': 'friends'};
   String _scope = 'week';
+  late CompeteView _view = widget.initialView;
   late Future<List<Map<String, dynamic>>> _future = _load();
   late final Timer _tick = Timer.periodic(const Duration(minutes: 1), (_) => setState(() {}));
 
@@ -107,11 +120,16 @@ class _CompeteScreenState extends State<CompeteScreen> {
             child: Row(children: [
               Expanded(
                 child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                  Text('Weekly League', style: AppFonts.sans(size: 22, weight: FontWeight.w700, color: AppColors.ink)),
                   Text(
-                    _scope == 'all'
-                        ? 'All-time · ranked by realised P&L %'
-                        : 'Ends in ${leagueCountdown(leagueTimeLeft())} · ranked by realised P&L %',
+                    _view == CompeteView.cup ? 'Titans Cup' : 'Weekly League',
+                    style: AppFonts.sans(size: 22, weight: FontWeight.w700, color: AppColors.ink),
+                  ),
+                  Text(
+                    _view == CompeteView.cup
+                        ? 'Free weekly contest · same cash for everyone'
+                        : _scope == 'all'
+                            ? 'All-time · ranked by realised P&L %'
+                            : 'Ends in ${leagueCountdown(leagueTimeLeft())} · ranked by realised P&L %',
                     style: AppFonts.mono(size: 12, color: AppColors.ink4),
                   ),
                 ]),
@@ -147,6 +165,10 @@ onTap: () {
               ),
             ]),
           ),
+          Padding(padding: const EdgeInsets.fromLTRB(AppSpacing.lg, 0, AppSpacing.lg, 10), child: _viewSwitch()),
+          if (_view == CompeteView.cup)
+            Expanded(child: ContestScreen(api: widget.contestApi, embedded: true))
+          else ...[
           Padding(padding: const EdgeInsets.fromLTRB(AppSpacing.lg, 0, AppSpacing.lg, 10), child: _segmented()),
           Expanded(
             child: FutureBuilder<List<Map<String, dynamic>>>(
@@ -173,7 +195,6 @@ onTap: () {
                               source: 'pro_league',
                             ),
                           ),
-                        if (_scope == 'week') const TitansCupBanner(),
                         if (ranked.isEmpty)
                           _empty()
                         else ...[
@@ -189,10 +210,51 @@ onTap: () {
               },
             ),
           ),
+          ],
         ]),
       ),
     );
   }
+
+  /// Titans Cup | Weekly League, above everything else on the tab.
+  Widget _viewSwitch() => Row(children: [
+        for (final (i, (view, label)) in const [(CompeteView.cup, 'Titans Cup'), (CompeteView.league, 'Weekly League')].indexed) ...[
+          if (i > 0) const SizedBox(width: 8),
+          Expanded(
+            child: Semantics(
+              button: true,
+              selected: _view == view,
+              label: label,
+              excludeSemantics: true,
+              child: Material(
+                color: _view == view ? AppColors.ink : AppColors.cream,
+                borderRadius: BorderRadius.circular(AppRadius.md),
+                child: InkWell(
+                  key: Key(view == CompeteView.cup ? 'compete_view_cup' : 'compete_view_league'),
+                  borderRadius: BorderRadius.circular(AppRadius.md),
+                  onTap: () {
+                    ChurnTelemetryService.instance.recordButtonTap(view == CompeteView.cup ? 'compete_view_cup_pill' : 'compete_view_league_pill');
+                    if (_view != view) setState(() => _view = view);
+                  },
+                  child: Container(
+                    height: 40,
+                    alignment: Alignment.center,
+                    child: Row(mainAxisSize: MainAxisSize.min, children: [
+                      Icon(
+                        view == CompeteView.cup ? Icons.emoji_events_rounded : Icons.leaderboard_rounded,
+                        size: 16,
+                        color: _view == view ? AppColors.pureWhite : AppColors.ink3,
+                      ),
+                      const SizedBox(width: 6),
+                      Text(label, style: AppFonts.sans(size: 14, weight: FontWeight.w600, color: _view == view ? AppColors.pureWhite : AppColors.ink3)),
+                    ]),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ],
+      ]);
 
   Widget _segmented() => Container(
         padding: const EdgeInsets.all(4),
