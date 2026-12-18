@@ -119,13 +119,18 @@ class _RegisterScreenState extends State<RegisterScreen> {
       if (!mounted) return;
       Navigator.of(context).pop();
     } catch (e) {
+      // The sign-in listener can replace this screen while register() is
+      // still running, so it may already be gone (Sentry TRADING-TITANS-8).
+      if (!mounted) return;
       setState(() {
         _error = e.toString().replaceFirst('Exception: ', '');
       });
     } finally {
-      setState(() {
-        _busy = false;
-      });
+      if (mounted) {
+        setState(() {
+          _busy = false;
+        });
+      }
     }
   }
 
@@ -145,6 +150,7 @@ class _RegisterScreenState extends State<RegisterScreen> {
         referralCode: _hasReferral ? _referralController.text.trim() : null,
       );
     } catch (e) {
+      if (!mounted) return;
       setState(() {
         _error = e.toString().replaceFirst('Exception: ', '');
       });
@@ -171,6 +177,7 @@ class _RegisterScreenState extends State<RegisterScreen> {
         referralCode: _hasReferral ? _referralController.text.trim() : null,
       );
     } catch (e) {
+      if (!mounted) return;
       setState(() {
         _error = e.toString().replaceFirst('Exception: ', '');
       });

@@ -179,6 +179,9 @@ class _OptionChainScreenState extends State<OptionChainScreen> {
       final change = (data['change'] as num?)?.toDouble() ?? 0.0;
       final changePct = (data['change_pct'] as num?)?.toDouble() ?? 0.0;
 
+      // The user can leave the screen while the chain loads
+      // (Sentry TRADING-TITANS-7).
+      if (!mounted) return;
       setState(() {
         _expiries = expiries;
         _allChains = chains;
@@ -200,6 +203,7 @@ class _OptionChainScreenState extends State<OptionChainScreen> {
         _loading = false;
       });
     } catch (e) {
+      if (!mounted) return;
       setState(() {
         _error = e.toString().replaceAll('Exception: ', '');
         _loading = false;
