@@ -111,7 +111,13 @@ async function handleRequest(req: Request): Promise<Response> {
   try {
     const url = new URL(req.url);
     const rawSymbol = url.searchParams.get("symbol") ?? "";
-    const market = (url.searchParams.get("market") ?? "stock").toLowerCase();
+    let market = (url.searchParams.get("market") ?? "stock").toLowerCase();
+    // Installed apps ask for a browsed commodity future with market=stock, which
+    // then 404s as SI=F.NS. A "=F" ticker is never an NSE stock, so price it as
+    // the commodity it is.
+    if (market === "stock" && /^[A-Z]{1,3}=F$/.test(rawSymbol.toUpperCase().trim())) {
+      market = COMMODITY_MARKET;
+    }
 
     // FX needs no symbol — there is only one pair — so answer before the
     // symbol guard below.
@@ -187,6 +193,14 @@ async function handleRequest(req: Request): Promise<Response> {
       quote = await attempt(() => fetchDerivativeQuote(derivative, rawSymbol), errors, "synthetic_fo");
     } else {
       quote = await attempt(() => fetchYahooStockQuote(symbol), errors, "yahoo");
+    }
+
+    // Same app bug for coins: BTC asked for as a stock 404s as BTC.NS. Only after
+    // the Indian lookup has failed, so a real NSE ticker is never repriced.
+    if ((!quote || quote.price <= 0) && market === "stock" && !derivative && CRYPTO_IDS[symbol]) {
+      quote = await attempt(() => fetchCoinDcxQuote(symbol), errors, "coindcx");
+      quote ??= await attempt(() => fetchBinanceQuote(symbol), errors, "binance");
+      quote ??= await attempt(() => fetchCoinGeckoQuote(symbol), errors, "coingecko");
     }
 
     if (!quote || quote.price <= 0) {
