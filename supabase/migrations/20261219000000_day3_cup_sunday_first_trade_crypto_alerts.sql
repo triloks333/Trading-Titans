@@ -1,5 +1,4 @@
--- Day 3 of the 100-ideas plan. NOT APPLIED YET: waits for Manav's yes,
--- because the two pushes reach real users.
+-- Day 3 of the 100-ideas plan. Applied to production on 19 Dec 2026 on Manav's yes.
 -- Idea 23: Sunday 7 PM IST Cup push (standings for entrants, next Cup for everyone else).
 -- Idea 5: push one hour after a user's first trade (not at night).
 -- Idea 67: crypto price alerts were only checked during Indian stock hours on
