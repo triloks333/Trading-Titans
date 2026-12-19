@@ -11,6 +11,19 @@ entry here, at the top, before arming.
 
 ---
 
+## 2.1.2 (versionCode 72)
+
+Day 3 of the 100-ideas plan, built on 2.1.1 (71). Last week's winners card on the Titans Cup screen (idea 23, app part); it stays hidden after a week nobody was ranked in. Server items for Day 3 (Sunday Cup push, push one hour after a first trade, round-the-clock crypto price alerts) are in supabase/migrations/20261219000000_day3_cup_sunday_first_trade_crypto_alerts.sql and wait for Manav's yes. Minimum version stays 2.0.9.
+
+### Play Store "What's new" (paste this)
+
+```
+• See last week's Titans Cup winners right on the Cup screen
+• Small fixes and improvements
+```
+
+---
+
 ## 2.1.1 (versionCode 71)
 
 Day 2 of the 100-ideas plan, built on 2.1.0 (70). Titans Cup card on Home with a live countdown (idea 31) and Join right on the card (idea 32); plain reasons when an account can't join, and team accounts see the Cup as a preview (idea 33); the Compete tab now opens on the Titans Cup with the Weekly League one tap away (idea 36). Minimum version stays 2.0.9: do not raise the hard minimum for this release. If 2.1.0 is published first, drop its three lines (first trade, expired link, reminders) from the copy below.
