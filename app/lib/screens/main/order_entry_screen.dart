@@ -22,7 +22,6 @@ import '../../widgets/upgrade_sheet.dart';
 import '../../core/market_hours.dart';
 
 /// Opens the wallet top-up tab, then refreshes the balance.
-///
 /// Takes the navigator and auth service rather than a `BuildContext`, because
 /// it is called from a snackbar that stays up after the order screen closes.
 /// Reading `context` there threw "Null check operator used on a null value"
@@ -32,13 +31,14 @@ Future<void> openWalletTopUp(
   AuthService auth, {
   WidgetBuilder builder = _walletTopUpScreen,
 }) async {
-  if (!navigator.mounted) return;
+  if (!navigator.mounted) {
+    return;
+  }
   await navigator.push(MaterialPageRoute<void>(builder: builder));
   await auth.refreshUser();
 }
 
-Widget _walletTopUpScreen(BuildContext _) =>
-    const SubscribeScreen(initialTabIndex: 1);
+Widget _walletTopUpScreen(BuildContext _) => const SubscribeScreen(initialTabIndex: 1);
 
 class OrderEntryScreen extends StatefulWidget {
   final Quote quote;
@@ -49,8 +49,7 @@ class OrderEntryScreen extends StatefulWidget {
   final String? expiryDate;
   final double? prefilledQuantity;
   final bool isExitOrder; // true when launched from portfolio Exit button
-  final double?
-  marginUsed; // capital blocked for F&O positions (for disclaimer)
+  final double? marginUsed; // capital blocked for F&O positions (for disclaimer)
 
   const OrderEntryScreen({
     super.key,
@@ -79,21 +78,19 @@ class _OrderEntryScreenState extends State<OrderEntryScreen> {
   late final TextEditingController _qtyController;
   final TextEditingController _priceController = TextEditingController();
   final TextEditingController _triggerPriceController = TextEditingController();
-  final TextEditingController _disclosedQtyController = TextEditingController(
-    text: '0',
-  );
+  final TextEditingController _disclosedQtyController = TextEditingController(text: '0');
   final TextEditingController _moneyController = TextEditingController();
-
+  
   bool _isMarket = true;
   bool _isIntraday = true;
   bool _isStoploss = false;
   bool _isMarketProtection = false;
   // false = quantity mode, true = money mode. Commodities open on amount: see _isFractional.
   late bool _inputByMoney = widget.quote.market == 'commodity';
-
+  
   bool _isAdvancedOpen = false;
   String _validity = 'DAY';
-
+  
   bool _isLoading = false;
   Map<String, dynamic>? _existingHolding;
 
@@ -104,8 +101,7 @@ class _OrderEntryScreenState extends State<OrderEntryScreen> {
 
   /// Fractional, buy-by-amount instruments. A gold ounce costs more than a new
   /// user's whole wallet, so commodities need fractions just like crypto does.
-  bool get _isFractional =>
-      widget.quote.market == 'crypto' || widget.quote.market == 'commodity';
+  bool get _isFractional => widget.quote.market == 'crypto' || widget.quote.market == 'commodity';
 
   String get _exchangeLabel {
     switch (widget.quote.market) {
@@ -131,11 +127,7 @@ class _OrderEntryScreenState extends State<OrderEntryScreen> {
   @override
   void initState() {
     super.initState();
-    if (_marketClosed)
-      ActionReactionEngine.instance.marketClosedNote(
-        widget.quote.market,
-        widget.quote.symbol,
-      );
+    if (_marketClosed) ActionReactionEngine.instance.marketClosedNote(widget.quote.market, widget.quote.symbol);
     _loadHolding();
     _loadLotSize();
 
@@ -150,15 +142,13 @@ class _OrderEntryScreenState extends State<OrderEntryScreen> {
         initialQty = widget.prefilledQuantity!;
       }
     }
-
-    final qtyStr = _isFractional
-        ? initialQty.toString()
+    
+    final qtyStr = _isFractional 
+        ? initialQty.toString() 
         : initialQty.toInt().toString();
 
-    _priceController.text = Money.bare(
-      widget.quote.price,
-      from: Money.sourceFor(widget.quote.market),
-    );
+    _priceController.text =
+        Money.bare(widget.quote.price, from: Money.sourceFor(widget.quote.market));
     _qtyController = TextEditingController(text: qtyStr);
     _qtyController.addListener(_updateState);
     _priceController.addListener(_updateState);
@@ -188,10 +178,9 @@ class _OrderEntryScreenState extends State<OrderEntryScreen> {
     try {
       final user = SupabaseService().currentUser;
       if (user == null) return;
-
+      
       Map<String, dynamic>? existing;
-      if (widget.instrumentType == 'OPTION' ||
-          widget.instrumentType == 'FUTURE') {
+      if (widget.instrumentType == 'OPTION' || widget.instrumentType == 'FUTURE') {
         final res = await SupabaseService().client
             .from('fo_positions')
             .select()
@@ -215,13 +204,14 @@ class _OrderEntryScreenState extends State<OrderEntryScreen> {
           existing = Map<String, dynamic>.from(res as Map);
         }
       }
-
+      
       if (mounted && existing != null) {
         setState(() {
           _existingHolding = existing;
         });
       }
-    } catch (_) {}
+    } catch (_) {
+    }
   }
 
   @override
@@ -285,18 +275,14 @@ class _OrderEntryScreenState extends State<OrderEntryScreen> {
       return Money.typedToInr(double.tryParse(_moneyController.text) ?? 0.0);
     }
 
-    final orderQty = _isFractional
-        ? _quantityValue
-        : (_quantityValue * _lotSize);
-    final isMarginDerivative =
-        widget.instrumentType == 'FUTURE' ||
-        (widget.instrumentType == 'OPTION' && !_isBuy);
+    final orderQty = _isFractional ? _quantityValue : (_quantityValue * _lotSize);
+    final isMarginDerivative = widget.instrumentType == 'FUTURE' || (widget.instrumentType == 'OPTION' && !_isBuy);
     final marginPct = isMarginDerivative ? 0.15 : 1.0;
-
-    final existingQty = _existingHolding != null
-        ? (_existingHolding!['quantity'] as num).toDouble()
+    
+    final existingQty = _existingHolding != null 
+        ? (_existingHolding!['quantity'] as num).toDouble() 
         : 0.0;
-
+        
     if (existingQty != 0.0) {
       if (existingQty > 0 && !_isBuy) {
         final netQty = existingQty - orderQty;
@@ -317,7 +303,7 @@ class _OrderEntryScreenState extends State<OrderEntryScreen> {
         }
       }
     }
-
+    
     return orderQty * _price * marginPct;
   }
 
@@ -342,13 +328,9 @@ class _OrderEntryScreenState extends State<OrderEntryScreen> {
 
     if (_quantityValue <= 0) {
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(
-            _inputByMoney && _isFractional
-                ? 'Please enter an amount to invest.'
-                : 'Please enter a valid quantity.',
-          ),
-        ),
+        SnackBar(content: Text(_inputByMoney && _isFractional
+          ? 'Please enter an amount to invest.'
+          : 'Please enter a valid quantity.')),
       );
       return;
     }
@@ -372,14 +354,10 @@ class _OrderEntryScreenState extends State<OrderEntryScreen> {
       );
 
       ChurnTelemetryService.instance.recordTradePlaced(
-        symbol: widget.quote.symbol,
-        side: _isBuy ? 'buy' : 'sell',
-        qty: _isFractional ? _quantityValue : (_quantityValue * _lotSize),
-        segment: widget.instrumentType,
-      );
+          symbol: widget.quote.symbol, side: _isBuy ? 'buy' : 'sell',
+          qty: _isFractional ? _quantityValue : (_quantityValue * _lotSize), segment: widget.instrumentType);
       await authProvider.refreshUser(); // Update wallet balance
-      if (widget.instrumentType != 'EQUITY')
-        PlanService.instance.refreshUsage();
+      if (widget.instrumentType != 'EQUITY') PlanService.instance.refreshUsage();
 
       // Funnel: record the user's first-ever trade (fires once per install).
       await AnalyticsService.logFirstTradeOnce(widget.quote.market);
@@ -407,11 +385,9 @@ class _OrderEntryScreenState extends State<OrderEntryScreen> {
           // two later, so say it here rather than losing the immediacy. Any
           // non-executed status keeps the original wording, which is accurate
           // for a resting order.
-          content: Text(
-            order.isExecuted
-                ? '$side order for ${widget.quote.symbol} executed!'
-                : 'Successfully placed $side order for ${widget.quote.symbol}!',
-          ),
+          content: Text(order.isExecuted
+              ? '$side order for ${widget.quote.symbol} executed!'
+              : 'Successfully placed $side order for ${widget.quote.symbol}!'),
           backgroundColor: AppColors.bull,
         ),
       );
@@ -423,29 +399,20 @@ class _OrderEntryScreenState extends State<OrderEntryScreen> {
         await handlePlanLimitError(context, e, source: 'order_fo_limit');
         return;
       }
-      final errText = e.toString().replaceFirst(
-        RegExp(r'^(Exception|_Exception):\s*'),
-        '',
-      );
+      final errText = e.toString().replaceFirst(RegExp(r'^(Exception|_Exception):\s*'), '');
       final isInsufficient = errText.toLowerCase().contains('insufficient');
-      ChurnTelemetryService.instance.recordActionError(
-        isInsufficient ? 'insufficient_funds' : 'order_failed',
-      );
+      ChurnTelemetryService.instance.recordActionError(isInsufficient ? 'insufficient_funds' : 'order_failed');
       var offerTopUp = false;
       if (isInsufficient) {
-        final available =
-            context.read<AuthService>().user?.walletBalance ?? 0.0;
+        final available = context.read<AuthService>().user?.walletBalance ?? 0.0;
         ChurnTelemetryService.instance.recordMarginShortfall(
           symbol: widget.quote.symbol,
           requiredMargin: _marginRequired,
           availableCash: available,
         );
         // No top-up pitch right after a revenge re-entry or under ₹1,000 left.
-        offerTopUp = await ActionReactionEngine.instance.offerMarginTopUp(
-          symbol: widget.quote.symbol,
-          required: _marginRequired,
-          available: available,
-        );
+        offerTopUp = await ActionReactionEngine.instance
+            .offerMarginTopUp(symbol: widget.quote.symbol, required: _marginRequired, available: available);
         if (!mounted) return;
       }
       // The snackbar can outlive this screen, so its button must not use
@@ -454,18 +421,14 @@ class _OrderEntryScreenState extends State<OrderEntryScreen> {
       final auth = context.read<AuthService>();
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
-          content: Text(
-            isInsufficient ? errText : 'Failed to place order: $errText',
-          ),
+          content: Text(isInsufficient ? errText : 'Failed to place order: $errText'),
           backgroundColor: AppColors.bear,
           action: offerTopUp
               ? SnackBarAction(
                   label: 'TOP UP',
                   textColor: Colors.white,
                   onPressed: () {
-                    ChurnTelemetryService.instance.recordButtonTap(
-                      'order_ticket_insufficient_cash_topup_cta',
-                    );
+                    ChurnTelemetryService.instance.recordButtonTap('order_ticket_insufficient_cash_topup_cta');
                     openWalletTopUp(navigator, auth);
                   },
                 )
@@ -477,9 +440,7 @@ class _OrderEntryScreenState extends State<OrderEntryScreen> {
     }
   }
 
-  bool get _marketClosed =>
-      widget.quote.market != 'crypto' &&
-      !MarketHours.isOpen(widget.quote.market);
+  bool get _marketClosed => widget.quote.market != 'crypto' && !MarketHours.isOpen(widget.quote.market);
 
   /// The server queues orders placed while the market is shut, so say so.
   Widget _closedNote() {
@@ -487,10 +448,7 @@ class _OrderEntryScreenState extends State<OrderEntryScreen> {
     return Container(
       margin: const EdgeInsets.only(bottom: 12),
       padding: const EdgeInsets.all(12),
-      decoration: BoxDecoration(
-        color: AppColors.cream,
-        borderRadius: BorderRadius.circular(AppRadius.md),
-      ),
+      decoration: BoxDecoration(color: AppColors.cream, borderRadius: BorderRadius.circular(AppRadius.md)),
       child: Text(
         'This market is closed${opens.isEmpty ? '' : ' ($opens)'}. Your order will wait as pending until it opens. '
         'Crypto trades 24/7 if you want to trade now.',
@@ -543,16 +501,11 @@ class _OrderEntryScreenState extends State<OrderEntryScreen> {
             children: terms.map((t) {
               return GestureDetector(
                 onTap: () {
-                  ChurnTelemetryService.instance.recordButtonTap(
-                    'order_ticket_info_tooltip_icon',
-                  );
+                  ChurnTelemetryService.instance.recordButtonTap('order_ticket_info_tooltip_icon');
                   showTermSheet(context, t);
                 },
                 child: Container(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 10,
-                    vertical: 6,
-                  ),
+                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
                   decoration: BoxDecoration(
                     color: AppColors.pureWhite,
                     borderRadius: BorderRadius.circular(20),
@@ -570,11 +523,8 @@ class _OrderEntryScreenState extends State<OrderEntryScreen> {
                         ),
                       ),
                       const SizedBox(width: 4),
-                      Icon(
-                        Icons.help_outline_rounded,
-                        size: 13,
-                        color: AppColors.ink4,
-                      ),
+                      Icon(Icons.help_outline_rounded,
+                          size: 13, color: AppColors.ink4),
                     ],
                   ),
                 ),
@@ -588,65 +538,47 @@ class _OrderEntryScreenState extends State<OrderEntryScreen> {
 
   /// Side colour for the whole ticket: green to buy, red to sell.
   Color get _sideColor => _isBuy ? AppColors.bull : AppColors.bear;
-  Color get _onSide =>
-      _isBuy && AppColors.isDark ? const Color(0xFF04140B) : Colors.white;
+  Color get _onSide => _isBuy && AppColors.isDark ? const Color(0xFF04140B) : Colors.white;
 
   /// The design's chip: accent-tinted when selected, outlined otherwise.
   Widget _chip(String title, bool isSelected, VoidCallback? onTap) => Expanded(
-    child: Material(
-      color: isSelected ? AppColors.goldPale : Colors.transparent,
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(AppRadius.sm),
-        side: BorderSide(
-          color: isSelected ? AppColors.goldMid : AppColors.birch,
-        ),
-      ),
-      child: InkWell(
-        onTap: onTap,
-        borderRadius: BorderRadius.circular(AppRadius.sm),
-        child: Container(
-          height: 36,
-          alignment: Alignment.center,
-          padding: const EdgeInsets.symmetric(horizontal: 6),
-          child: Text(
-            title,
-            maxLines: 1,
-            overflow: TextOverflow.fade,
-            softWrap: false,
-            style: AppFonts.sans(
-              size: 13,
-              weight: FontWeight.w500,
-              color: isSelected ? AppColors.goldMid : AppColors.ink3,
+        child: Material(
+          color: isSelected ? AppColors.goldPale : Colors.transparent,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(AppRadius.sm),
+            side: BorderSide(color: isSelected ? AppColors.goldMid : AppColors.birch),
+          ),
+          child: InkWell(
+            onTap: onTap,
+            borderRadius: BorderRadius.circular(AppRadius.sm),
+            child: Container(
+              height: 36,
+              alignment: Alignment.center,
+              padding: const EdgeInsets.symmetric(horizontal: 6),
+              child: Text(title,
+                  maxLines: 1,
+                  overflow: TextOverflow.fade,
+                  softWrap: false,
+                  style: AppFonts.sans(size: 13, weight: FontWeight.w500, color: isSelected ? AppColors.goldMid : AppColors.ink3)),
             ),
           ),
         ),
-      ),
-    ),
-  );
+      );
 
-  Widget _chipRow(List<Widget> chips) => Row(
-    children: [
-      for (var i = 0; i < chips.length; i++) ...[
-        if (i > 0) const SizedBox(width: 6),
-        chips[i],
-      ],
-    ],
-  );
+  Widget _chipRow(List<Widget> chips) => Row(children: [
+        for (var i = 0; i < chips.length; i++) ...[if (i > 0) const SizedBox(width: 6), chips[i]],
+      ]);
 
   /// Market, Limit, SL, SL-M map onto the two flags the order engine reads.
-  String get _orderType => _isStoploss
-      ? (_isMarket ? 'SL-M' : 'SL')
-      : (_isMarket ? 'Market' : 'Limit');
+  String get _orderType => _isStoploss ? (_isMarket ? 'SL-M' : 'SL') : (_isMarket ? 'Market' : 'Limit');
   void _setOrderType(String t) => setState(() {
-    _isMarket = t == 'Market' || t == 'SL-M';
-    _isStoploss = t == 'SL' || t == 'SL-M';
-  });
+        _isMarket = t == 'Market' || t == 'SL-M';
+        _isStoploss = t == 'SL' || t == 'SL-M';
+      });
 
   Widget _buildValidityOption(String title) =>
       _chip(title == 'DAY' ? 'Day' : title, _validity == title, () {
-        ChurnTelemetryService.instance.recordButtonTap(
-          'order_ticket_validity_day_vs_ioc_btn',
-        );
+        ChurnTelemetryService.instance.recordButtonTap('order_ticket_validity_day_vs_ioc_btn');
         setState(() => _validity = title);
       });
 
@@ -654,13 +586,8 @@ class _OrderEntryScreenState extends State<OrderEntryScreen> {
     final qty = _isFractional ? _quantityValue : (_quantityValue * _lotSize);
     if (qty <= 0 || widget.quote.market != 'stock') {
       return {
-        'brokerage': 0,
-        'stamp_duty': 0,
-        'stt': 0,
-        'exchange_charges': 0,
-        'gst': 0,
-        'tax_charges': 0,
-        'total_charges': 0,
+        'brokerage': 0, 'stamp_duty': 0, 'stt': 0,
+        'exchange_charges': 0, 'gst': 0, 'tax_charges': 0, 'total_charges': 0
       };
     }
     return SupabaseService().calculateTransactionCharges(
@@ -681,20 +608,15 @@ class _OrderEntryScreenState extends State<OrderEntryScreen> {
 
     if (qty <= 0) return const SizedBox.shrink();
 
-    final isDeriv =
-        widget.instrumentType == 'FUTURE' || widget.instrumentType == 'OPTION';
+    final isDeriv = widget.instrumentType == 'FUTURE' || widget.instrumentType == 'OPTION';
     final marginUsed = widget.marginUsed ?? 0.0;
-
+    
     double grandTotal = totalValue + (_isBuy ? totalCharges : 0);
     double estimatedPnl = 0.0;
 
     if (widget.isExitOrder) {
       if (_existingHolding != null) {
-        final avgPrice =
-            (_existingHolding!['avg_price'] ??
-                    _existingHolding!['avg_entry_price'] as num?)
-                ?.toDouble() ??
-            0.0;
+        final avgPrice = (_existingHolding!['avg_price'] ?? _existingHolding!['avg_entry_price'] as num?)?.toDouble() ?? 0.0;
         if (avgPrice > 0) {
           final sideSign = _isBuy ? -1 : 1;
           estimatedPnl = (price - avgPrice) * qty * sideSign;
@@ -704,9 +626,7 @@ class _OrderEntryScreenState extends State<OrderEntryScreen> {
         if (marginUsed > 0) {
           grandTotal = marginUsed + estimatedPnl - totalCharges;
         } else {
-          grandTotal =
-              totalValue -
-              totalCharges; // Long option close (receive premium value)
+          grandTotal = totalValue - totalCharges; // Long option close (receive premium value)
         }
       } else {
         grandTotal = totalValue - totalCharges;
@@ -781,9 +701,7 @@ class _OrderEntryScreenState extends State<OrderEntryScreen> {
             ] else ...[
               const SizedBox(height: 4),
               _buildBillRow(
-                isDeriv
-                    ? 'Est. Premium Value to Receive'
-                    : 'Est. Holding Value to Receive',
+                isDeriv ? 'Est. Premium Value to Receive' : 'Est. Holding Value to Receive',
                 Money.instrument(totalValue, market: widget.quote.market),
                 AppColors.ink3,
               ),
@@ -799,10 +717,7 @@ class _OrderEntryScreenState extends State<OrderEntryScreen> {
               const SizedBox(height: 4),
               _buildBillRow(
                 'Initial Margin Required (15%)',
-                Money.instrument(
-                  totalValue * 0.15,
-                  market: widget.quote.market,
-                ),
+                Money.instrument(totalValue * 0.15, market: widget.quote.market),
                 AppColors.ink3,
               ),
             ],
@@ -818,11 +733,7 @@ class _OrderEntryScreenState extends State<OrderEntryScreen> {
           const SizedBox(height: 6),
           Container(height: 0.5, color: AppColors.birch),
           const SizedBox(height: 6),
-          _buildBillRow(
-            'Charges & taxes',
-            '+ ${Money.instrument(totalCharges, market: widget.quote.market)}',
-            AppColors.ink3,
-          ),
+          _buildBillRow('Charges & taxes', '+ ${Money.instrument(totalCharges, market: widget.quote.market)}', AppColors.ink3),
           const SizedBox(height: 8),
           Container(height: 1.5, color: color.withValues(alpha: 0.25)),
           const SizedBox(height: 8),
@@ -830,13 +741,9 @@ class _OrderEntryScreenState extends State<OrderEntryScreen> {
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
               Text(
-                widget.isExitOrder
-                    ? (grandTotal >= 0
-                          ? 'You Receive (approx.)'
-                          : 'Total Payable')
-                    : ((!_isBuy && !isDeriv && _marginRequired <= 0)
-                          ? 'You Receive (approx.)'
-                          : 'Total Payable'),
+                widget.isExitOrder 
+                    ? (grandTotal >= 0 ? 'You Receive (approx.)' : 'Total Payable')
+                    : ((!_isBuy && !isDeriv && _marginRequired <= 0) ? 'You Receive (approx.)' : 'Total Payable'),
                 style: GoogleFonts.ibmPlexSans(
                   fontSize: 13,
                   fontWeight: FontWeight.w700,
@@ -845,8 +752,7 @@ class _OrderEntryScreenState extends State<OrderEntryScreen> {
               ),
               Text(
                 Money.instrument(grandTotal.abs(), market: widget.quote.market),
-                style: GoogleFonts.ibmPlexMono(
-                  fontFeatures: const [FontFeature.tabularFigures()],
+                style: GoogleFonts.ibmPlexMono(fontFeatures: const [FontFeature.tabularFigures()], 
                   fontSize: 14,
                   fontWeight: FontWeight.w600,
                   color: widget.isExitOrder
@@ -897,12 +803,7 @@ class _OrderEntryScreenState extends State<OrderEntryScreen> {
     );
   }
 
-  Widget _buildBillRow(
-    String label,
-    String value,
-    Color valueColor, {
-    bool isMain = false,
-  }) {
+  Widget _buildBillRow(String label, String value, Color valueColor, {bool isMain = false}) {
     return Row(
       mainAxisAlignment: MainAxisAlignment.spaceBetween,
       children: [
@@ -918,8 +819,7 @@ class _OrderEntryScreenState extends State<OrderEntryScreen> {
         ),
         Text(
           value,
-          style: GoogleFonts.ibmPlexMono(
-            fontFeatures: const [FontFeature.tabularFigures()],
+          style: GoogleFonts.ibmPlexMono(fontFeatures: const [FontFeature.tabularFigures()], 
             fontSize: isMain ? 12 : 11,
             fontWeight: isMain ? FontWeight.w700 : FontWeight.w600,
             color: valueColor,
@@ -930,107 +830,75 @@ class _OrderEntryScreenState extends State<OrderEntryScreen> {
   }
 
   /// Label above a field, as in the design.
-  Widget _label(String text) => Padding(
-    padding: const EdgeInsets.only(bottom: 6),
-    child: Text(
-      text,
-      style: AppFonts.sans(
-        size: 12,
-        weight: FontWeight.w500,
-        color: AppColors.ink3,
-      ),
-    ),
-  );
+  Widget _label(String text) =>
+      Padding(padding: const EdgeInsets.only(bottom: 6), child: Text(text, style: AppFonts.sans(size: 12, weight: FontWeight.w500, color: AppColors.ink3)));
 
   /// 48 dp mono field with an optional trailing stepper or prefix.
-  Widget _field(
-    TextEditingController c, {
-    bool enabled = true,
-    String? hint,
-    String? prefix,
-    bool decimal = true,
-    VoidCallback? onStep,
-    String stepLabel = 'Increase',
-    List<TextInputFormatter>? formatters,
-  }) => Container(
-    height: 48,
-    decoration: BoxDecoration(
-      color: enabled ? AppColors.pureWhite : AppColors.cream,
-      borderRadius: BorderRadius.circular(AppRadius.md),
-      border: Border.all(color: AppColors.birch),
-    ),
-    child: Row(
-      children: [
-        if (prefix != null)
-          Padding(
-            padding: const EdgeInsets.only(left: 12),
-            child: Text(
-              prefix,
-              style: AppFonts.mono(size: 16, color: AppColors.ink4),
-            ),
-          ),
-        Expanded(
-          child: TextField(
-            controller: c,
-            enabled: enabled,
-            keyboardType: decimal
-                ? const TextInputType.numberWithOptions(decimal: true)
-                : TextInputType.number,
-            inputFormatters: formatters,
-            style: AppFonts.mono(
-              size: 16,
-              weight: FontWeight.w500,
-              color: enabled ? AppColors.ink : AppColors.ink4,
-            ),
-            decoration: InputDecoration(
-              hintText: hint,
-              hintStyle: AppFonts.mono(size: 16, color: AppColors.ink4),
-              filled: false,
-              isDense: true,
-              border: InputBorder.none,
-              enabledBorder: InputBorder.none,
-              focusedBorder: InputBorder.none,
-              disabledBorder: InputBorder.none,
-              contentPadding: const EdgeInsets.symmetric(
-                horizontal: 12,
-                vertical: 14,
-              ),
-            ),
-          ),
+  Widget _field(TextEditingController c,
+      {bool enabled = true,
+      String? hint,
+      String? prefix,
+      bool decimal = true,
+      VoidCallback? onStep,
+      String stepLabel = 'Increase',
+      List<TextInputFormatter>? formatters}) =>
+      Container(
+        height: 48,
+        decoration: BoxDecoration(
+          color: enabled ? AppColors.pureWhite : AppColors.cream,
+          borderRadius: BorderRadius.circular(AppRadius.md),
+          border: Border.all(color: AppColors.birch),
         ),
-        if (onStep != null)
-          Semantics(
-            button: true,
-            label: stepLabel,
-            excludeSemantics: true,
-            child: InkWell(
-              onTap: onStep,
-              child: Container(
-                width: 44,
-                height: 48,
-                alignment: Alignment.center,
-                decoration: BoxDecoration(
-                  border: Border(left: BorderSide(color: AppColors.birch)),
-                ),
-                child: Icon(Icons.add_rounded, size: 20, color: AppColors.ink),
+        child: Row(children: [
+          if (prefix != null)
+            Padding(padding: const EdgeInsets.only(left: 12), child: Text(prefix, style: AppFonts.mono(size: 16, color: AppColors.ink4))),
+          Expanded(
+            child: TextField(
+              controller: c,
+              enabled: enabled,
+              keyboardType: decimal ? const TextInputType.numberWithOptions(decimal: true) : TextInputType.number,
+              inputFormatters: formatters,
+              style: AppFonts.mono(size: 16, weight: FontWeight.w500, color: enabled ? AppColors.ink : AppColors.ink4),
+              decoration: InputDecoration(
+                hintText: hint,
+                hintStyle: AppFonts.mono(size: 16, color: AppColors.ink4),
+                filled: false,
+                isDense: true,
+                border: InputBorder.none,
+                enabledBorder: InputBorder.none,
+                focusedBorder: InputBorder.none,
+                disabledBorder: InputBorder.none,
+                contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 14),
               ),
             ),
           ),
-      ],
-    ),
-  );
+          if (onStep != null)
+            Semantics(
+              button: true,
+              label: stepLabel,
+              excludeSemantics: true,
+              child: InkWell(
+                onTap: onStep,
+                child: Container(
+                  width: 44,
+                  height: 48,
+                  alignment: Alignment.center,
+                  decoration: BoxDecoration(border: Border(left: BorderSide(color: AppColors.birch))),
+                  child: Icon(Icons.add_rounded, size: 20, color: AppColors.ink),
+                ),
+              ),
+            ),
+        ]),
+      );
 
   /// Adds one unit (one lot for F&O, 0.01 for crypto, 1 share otherwise).
   void _stepQty() {
-    ChurnTelemetryService.instance.recordButtonTap(
-      'order_ticket_qty_plus_stepper_btn',
-    );
+    ChurnTelemetryService.instance.recordButtonTap('order_ticket_qty_plus_stepper_btn');
     if (_isFractional) {
       final v = (double.tryParse(_qtyController.text) ?? 0) + 0.01;
       _qtyController.text = v.toStringAsFixed(v < 1 ? 4 : 2);
     } else {
-      _qtyController.text = ((int.tryParse(_qtyController.text) ?? 0) + 1)
-          .toString();
+      _qtyController.text = ((int.tryParse(_qtyController.text) ?? 0) + 1).toString();
     }
   }
 
@@ -1039,90 +907,47 @@ class _OrderEntryScreenState extends State<OrderEntryScreen> {
     final up = q.change >= 0;
     return Container(
       padding: const EdgeInsets.fromLTRB(AppSpacing.lg, 10, AppSpacing.lg, 10),
-      decoration: BoxDecoration(
-        border: Border(bottom: BorderSide(color: AppColors.birch)),
-      ),
-      child: Row(
-        children: [
-          AuthIconButton(
-            icon: Icons.arrow_back_rounded,
-            label: 'Back',
-            onTap: () => Navigator.pop(context),
-          ),
-          const SizedBox(width: 10),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
-                  children: [
-                    Flexible(
-                      child: Text(
-                        q.symbol,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: AppFonts.sans(
-                          size: 16,
-                          weight: FontWeight.w700,
-                          color: AppColors.ink,
-                        ),
-                      ),
-                    ),
-                    const SizedBox(width: 6),
-                    Container(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 6,
-                        vertical: 2,
-                      ),
-                      decoration: AppCard.badge(AppColors.cream),
-                      child: Text(
-                        _exchangeLabel,
-                        style: AppText.badge.copyWith(color: AppColors.ink3),
-                      ),
-                    ),
-                  ],
-                ),
-                Text.rich(
-                  TextSpan(
-                    style: AppFonts.mono(size: 12, color: AppColors.ink3),
-                    children: [
-                      if (widget.instrumentType == 'OPTION')
-                        TextSpan(
-                          text:
-                              '${widget.optionType} ${Money.wallet(widget.strikePrice ?? 0, decimals: 0)} · ${widget.expiryDate} · ',
-                        ),
-                      TextSpan(
-                        text: Money.instrument(q.price, market: q.market),
-                      ),
-                      TextSpan(
-                        text:
-                            ' ${up ? '▲' : '▼'}${q.changePct.abs().toStringAsFixed(2)}%',
-                        style: TextStyle(
-                          color: up ? AppColors.bull : AppColors.bear,
-                        ),
-                      ),
-                    ],
-                  ),
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                ),
-              ],
-            ),
-          ),
-          ListenableBuilder(
-            listenable: ThemeService(),
-            builder: (_, _) => AuthIconButton(
-              icon: AppColors.isDark
-                  ? Icons.dark_mode_outlined
-                  : Icons.light_mode_outlined,
-              label: 'Toggle light or dark theme',
-              onTap: () => ThemeService().setThemeMode(
-                AppColors.isDark ? ThemeMode.light : ThemeMode.dark,
+      decoration: BoxDecoration(border: Border(bottom: BorderSide(color: AppColors.birch))),
+      child: Row(children: [
+        AuthIconButton(icon: Icons.arrow_back_rounded, label: 'Back', onTap: () => Navigator.pop(context)),
+        const SizedBox(width: 10),
+        Expanded(
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Row(children: [
+              Flexible(
+                child: Text(q.symbol,
+                    maxLines: 1, overflow: TextOverflow.ellipsis, style: AppFonts.sans(size: 16, weight: FontWeight.w700, color: AppColors.ink)),
               ),
+              const SizedBox(width: 6),
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                decoration: AppCard.badge(AppColors.cream),
+                child: Text(_exchangeLabel, style: AppText.badge.copyWith(color: AppColors.ink3)),
+              ),
+            ]),
+            Text.rich(
+              TextSpan(style: AppFonts.mono(size: 12, color: AppColors.ink3), children: [
+                if (widget.instrumentType == 'OPTION')
+                  TextSpan(text: '${widget.optionType} ${Money.wallet(widget.strikePrice ?? 0, decimals: 0)} · ${widget.expiryDate} · '),
+                TextSpan(text: Money.instrument(q.price, market: q.market)),
+                TextSpan(
+                    text: ' ${up ? '▲' : '▼'}${q.changePct.abs().toStringAsFixed(2)}%',
+                    style: TextStyle(color: up ? AppColors.bull : AppColors.bear)),
+              ]),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
             ),
+          ]),
+        ),
+        ListenableBuilder(
+          listenable: ThemeService(),
+          builder: (_, _) => AuthIconButton(
+            icon: AppColors.isDark ? Icons.dark_mode_outlined : Icons.light_mode_outlined,
+            label: 'Toggle light or dark theme',
+            onTap: () => ThemeService().setThemeMode(AppColors.isDark ? ThemeMode.light : ThemeMode.dark),
           ),
-        ],
-      ),
+        ),
+      ]),
     );
   }
 
@@ -1141,33 +966,19 @@ class _OrderEntryScreenState extends State<OrderEntryScreen> {
             onTap: widget.isExitOrder
                 ? null
                 : () {
-                    ChurnTelemetryService.instance.recordButtonTap(
-                      buy
-                          ? 'order_ticket_side_buy_toggle'
-                          : 'order_ticket_side_sell_toggle',
-                    );
+                    ChurnTelemetryService.instance.recordButtonTap(buy ? 'order_ticket_side_buy_toggle' : 'order_ticket_side_sell_toggle');
                     setState(() => _isBuy = buy);
                   },
             child: AnimatedContainer(
               duration: const Duration(milliseconds: 150),
               height: 36,
               alignment: Alignment.center,
-              decoration: BoxDecoration(
-                color: on ? bg : Colors.transparent,
-                borderRadius: BorderRadius.circular(7),
-              ),
-              child: Text(
-                label,
-                style: AppFonts.sans(
-                  size: 13,
-                  weight: FontWeight.w600,
-                  color: on
-                      ? (buy && AppColors.isDark
-                            ? const Color(0xFF04140B)
-                            : Colors.white)
-                      : AppColors.ink3,
-                ),
-              ),
+              decoration: BoxDecoration(color: on ? bg : Colors.transparent, borderRadius: BorderRadius.circular(7)),
+              child: Text(label,
+                  style: AppFonts.sans(
+                      size: 13,
+                      weight: FontWeight.w600,
+                      color: on ? (buy && AppColors.isDark ? const Color(0xFF04140B) : Colors.white) : AppColors.ink3)),
             ),
           ),
         ),
@@ -1176,562 +987,326 @@ class _OrderEntryScreenState extends State<OrderEntryScreen> {
 
     return Container(
       padding: const EdgeInsets.all(4),
-      decoration: BoxDecoration(
-        color: AppColors.cream,
-        borderRadius: BorderRadius.circular(AppRadius.md),
-      ),
-      child: Row(
-        children: [
-          seg('Buy', true),
-          const SizedBox(width: 4),
-          seg('Sell', false),
-        ],
-      ),
+      decoration: BoxDecoration(color: AppColors.cream, borderRadius: BorderRadius.circular(AppRadius.md)),
+      child: Row(children: [seg('Buy', true), const SizedBox(width: 4), seg('Sell', false)]),
     );
   }
 
   Widget _exitBanner() => Container(
-    width: double.infinity,
-    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-    decoration: BoxDecoration(
-      color: AppColors.bearLight,
-      borderRadius: BorderRadius.circular(AppRadius.sm),
-      border: Border.all(color: AppColors.bear.withValues(alpha: 0.3)),
-    ),
-    child: Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Row(
-          children: [
+        width: double.infinity,
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+        decoration: BoxDecoration(
+          color: AppColors.bearLight,
+          borderRadius: BorderRadius.circular(AppRadius.sm),
+          border: Border.all(color: AppColors.bear.withValues(alpha: 0.3)),
+        ),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Row(children: [
             Icon(Icons.exit_to_app_rounded, size: 14, color: AppColors.bear),
             const SizedBox(width: 6),
             Expanded(
-              child: Text(
-                'Closing existing position — no additional margin required',
-                style: AppFonts.sans(
-                  size: 11,
-                  weight: FontWeight.w600,
-                  color: AppColors.bear,
-                ),
-              ),
+              child: Text('Closing existing position — no additional margin required',
+                  style: AppFonts.sans(size: 11, weight: FontWeight.w600, color: AppColors.bear)),
+            ),
+          ]),
+          if (widget.marginUsed != null && _isDerivative) ...[
+            const SizedBox(height: 6),
+            Text(
+              'Your margin blocked: ${Money.wallet(widget.marginUsed!, decimals: 0)} (~15% of notional). P&L is calculated on the full notional position value. Since you bought only at 15% margin, exiting is also capped/calculated at 15% margin.',
+              style: AppFonts.mono(size: 10, color: AppColors.ink3),
             ),
           ],
-        ),
-        if (widget.marginUsed != null && _isDerivative) ...[
-          const SizedBox(height: 6),
-          Text(
-            'Your margin blocked: ${Money.wallet(widget.marginUsed!, decimals: 0)} (~15% of notional). P&L is calculated on the full notional position value. Since you bought only at 15% margin, exiting is also capped/calculated at 15% margin.',
-            style: AppFonts.mono(size: 10, color: AppColors.ink3),
-          ),
-        ],
-      ],
-    ),
-  );
+        ]),
+      );
 
   @override
   Widget build(BuildContext context) {
-    final walletBalance =
-        context.watch<AuthService>().user?.walletBalance ?? 0.0;
+    final walletBalance = context.watch<AuthService>().user?.walletBalance ?? 0.0;
     final color = _sideColor;
     final optionLabels = widget.instrumentType == 'OPTION';
     final moneyMode = _inputByMoney && _isFractional;
-    final marketHint = Money.bare(
-      widget.quote.price,
-      from: Money.sourceFor(widget.quote.market),
-    );
+    final marketHint = Money.bare(widget.quote.price, from: Money.sourceFor(widget.quote.market));
 
     return Scaffold(
       body: SafeArea(
-        child: Column(
-          children: [
-            _header(),
-            Expanded(
-              child: ListView(
-                padding: const EdgeInsets.fromLTRB(
-                  AppSpacing.lg,
-                  14,
-                  AppSpacing.lg,
-                  24,
-                ),
-                children: [
-                  _sideToggle(),
-                  const SizedBox(height: 16),
-                  if (widget.isExitOrder && !_isFractional) ...[
-                    _exitBanner(),
-                    const SizedBox(height: 16),
-                  ],
-                  // Product: hidden for crypto and exits, which have no product choice.
-                  if (!_isFractional && !widget.isExitOrder) ...[
-                    _chipRow([
-                      _chip(
-                        optionLabels ? 'NRML' : 'Delivery',
-                        !_isIntraday,
-                        () {
-                          ChurnTelemetryService.instance.recordButtonTap(
-                            'order_ticket_product_delivery_cnc_btn',
-                          );
-                          setState(() => _isIntraday = false);
-                        },
-                      ),
-                      _chip(optionLabels ? 'MIS' : 'Intraday', _isIntraday, () {
-                        ChurnTelemetryService.instance.recordButtonTap(
-                          'order_ticket_product_intraday_mis_btn',
-                        );
-                        setState(() => _isIntraday = true);
-                      }),
-                    ]),
-                    if (optionLabels) ...[
-                      const SizedBox(height: 6),
-                      Text(
-                        _isIntraday
-                            ? 'MIS — Auto-squared off at 3:20 PM. Lower margin.'
-                            : 'NRML — Carry forward until expiry. Full margin.',
-                        style: AppFonts.sans(size: 11, color: AppColors.ink4),
-                      ),
-                    ],
-                    const SizedBox(height: 16),
-                  ],
-                  Text('ORDER TYPE', style: AppText.sectionLabel),
-                  const SizedBox(height: 6),
+        child: Column(children: [
+          _header(),
+          Expanded(
+            child: ListView(
+              padding: const EdgeInsets.fromLTRB(AppSpacing.lg, 14, AppSpacing.lg, 24),
+              children: [
+                _sideToggle(),
+                const SizedBox(height: 16),
+                if (widget.isExitOrder && !_isFractional) ...[_exitBanner(), const SizedBox(height: 16)],
+                // Product: hidden for crypto and exits, which have no product choice.
+                if (!_isFractional && !widget.isExitOrder) ...[
                   _chipRow([
-                    for (final t
-                        in _isFractional
-                            ? const ['Market', 'Limit']
-                            : const ['Market', 'Limit', 'SL', 'SL-M'])
-                      _chip(t, _orderType == t, () {
-                        ChurnTelemetryService.instance.recordButtonTap(
-                          t == 'Market'
-                              ? 'order_ticket_type_market_btn'
-                              : t == 'Limit'
-                              ? 'order_ticket_type_limit_btn'
-                              : 'order_ticket_stoploss_switch',
-                        );
-                        _setOrderType(t);
-                      }),
+                    _chip(optionLabels ? 'NRML' : 'Delivery', !_isIntraday, () {
+                      ChurnTelemetryService.instance.recordButtonTap('order_ticket_product_delivery_cnc_btn');
+                      setState(() => _isIntraday = false);
+                    }),
+                    _chip(optionLabels ? 'MIS' : 'Intraday', _isIntraday, () {
+                      ChurnTelemetryService.instance.recordButtonTap('order_ticket_product_intraday_mis_btn');
+                      setState(() => _isIntraday = true);
+                    }),
                   ]),
-                  const SizedBox(height: 16),
-                  if (_marketClosed) _closedNote(),
-                  _buildTermHelp(),
-                  if (_isFractional) ...[
-                    _chipRow([
-                      _chip('Quantity', !_inputByMoney, () {
-                        ChurnTelemetryService.instance.recordButtonTap(
-                          'order_ticket_input_by_qty_vs_money_toggle',
-                        );
-                        setState(() => _inputByMoney = false);
-                      }),
-                      _chip('Amount (${Money.symbol})', _inputByMoney, () {
-                        ChurnTelemetryService.instance.recordButtonTap(
-                          'order_ticket_input_by_qty_vs_money_toggle',
-                        );
-                        setState(() => _inputByMoney = true);
-                      }),
-                    ]),
-                    const SizedBox(height: 16),
-                  ],
-                  if (moneyMode) ...[
-                    _label('Amount to invest'),
-                    _field(_moneyController, prefix: Money.symbol),
+                  if (optionLabels) ...[
                     const SizedBox(height: 6),
                     Text(
-                      'Fractional quantity is calculated from the amount: ≈ ${_quantityValue.toStringAsFixed(8)} ${widget.quote.symbol}',
+                      _isIntraday ? 'MIS — Auto-squared off at 3:20 PM. Lower margin.' : 'NRML — Carry forward until expiry. Full margin.',
                       style: AppFonts.sans(size: 11, color: AppColors.ink4),
                     ),
-                  ] else
-                    Row(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              _label(
-                                _isDerivative
-                                    ? 'Qty (lots) · 1 lot = $_lotSize'
-                                    : 'Quantity',
-                              ),
-                              _field(
-                                _qtyController,
-                                decimal: _isFractional,
-                                formatters: _isFractional
-                                    ? null
-                                    : [FilteringTextInputFormatter.digitsOnly],
-                                onStep: _stepQty,
-                                stepLabel: 'Increase quantity',
-                              ),
-                            ],
-                          ),
-                        ),
-                        const SizedBox(width: 10),
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              _label('Price'),
-                              _isMarket
-                                  ? _field(
-                                      _atMarket,
-                                      enabled: false,
-                                      hint: 'At market',
-                                    )
-                                  : _field(_priceController, hint: marketHint),
-                            ],
-                          ),
-                        ),
-                      ],
-                    ),
-                  if (_isStoploss) ...[
-                    const SizedBox(height: 16),
-                    _label('Stoploss trigger'),
-                    _field(_triggerPriceController, hint: marketHint),
                   ],
-                  if (!_isFractional) ...[
-                    const SizedBox(height: 16),
-                    Text('VALIDITY', style: AppText.sectionLabel),
-                    const SizedBox(height: 6),
-                    _chipRow([
-                      _buildValidityOption('DAY'),
-                      _buildValidityOption('IOC'),
-                      _buildValidityOption('Minutes'),
-                    ]),
-                    const SizedBox(height: 16),
-                    _advanced(),
-                  ],
+                  const SizedBox(height: 16),
                 ],
-              ),
+                Text('ORDER TYPE', style: AppText.sectionLabel),
+                const SizedBox(height: 6),
+                _chipRow([
+                  for (final t in _isFractional ? const ['Market', 'Limit'] : const ['Market', 'Limit', 'SL', 'SL-M'])
+                    _chip(t, _orderType == t, () {
+                      ChurnTelemetryService.instance.recordButtonTap(t == 'Market'
+                          ? 'order_ticket_type_market_btn'
+                          : t == 'Limit'
+                              ? 'order_ticket_type_limit_btn'
+                              : 'order_ticket_stoploss_switch');
+                      _setOrderType(t);
+                    }),
+                ]),
+                const SizedBox(height: 16),
+                if (_marketClosed) _closedNote(),
+                _buildTermHelp(),
+                if (_isFractional) ...[
+                  _chipRow([
+                    _chip('Quantity', !_inputByMoney, () {
+                      ChurnTelemetryService.instance.recordButtonTap('order_ticket_input_by_qty_vs_money_toggle');
+                      setState(() => _inputByMoney = false);
+                    }),
+                    _chip('Amount (${Money.symbol})', _inputByMoney, () {
+                      ChurnTelemetryService.instance.recordButtonTap('order_ticket_input_by_qty_vs_money_toggle');
+                      setState(() => _inputByMoney = true);
+                    }),
+                  ]),
+                  const SizedBox(height: 16),
+                ],
+                if (moneyMode) ...[
+                  _label('Amount to invest'),
+                  _field(_moneyController, prefix: Money.symbol),
+                  const SizedBox(height: 6),
+                  Text('Fractional quantity is calculated from the amount: ≈ ${_quantityValue.toStringAsFixed(8)} ${widget.quote.symbol}',
+                      style: AppFonts.sans(size: 11, color: AppColors.ink4)),
+                ] else
+                  Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                    Expanded(
+                      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                        _label(_isDerivative ? 'Qty (lots) · 1 lot = $_lotSize' : 'Quantity'),
+                        _field(
+                          _qtyController,
+                          decimal: _isFractional,
+                          formatters: _isFractional ? null : [FilteringTextInputFormatter.digitsOnly],
+                          onStep: _stepQty,
+                          stepLabel: 'Increase quantity',
+                        ),
+                      ]),
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                        _label('Price'),
+                        _isMarket
+                            ? _field(_atMarket, enabled: false, hint: 'At market')
+                            : _field(_priceController, hint: marketHint),
+                      ]),
+                    ),
+                  ]),
+                if (_isStoploss) ...[
+                  const SizedBox(height: 16),
+                  _label('Stoploss trigger'),
+                  _field(_triggerPriceController, hint: marketHint),
+                ],
+                if (!_isFractional) ...[
+                  const SizedBox(height: 16),
+                  Text('VALIDITY', style: AppText.sectionLabel),
+                  const SizedBox(height: 6),
+                  _chipRow([_buildValidityOption('DAY'), _buildValidityOption('IOC'), _buildValidityOption('Minutes')]),
+                  const SizedBox(height: 16),
+                  _advanced(),
+                ],
+              ],
             ),
-            _footer(walletBalance, color),
-          ],
-        ),
+          ),
+          _footer(walletBalance, color),
+        ]),
       ),
     );
   }
 
   Widget _advanced() => Container(
-    decoration: BoxDecoration(
-      color: AppColors.pureWhite,
-      borderRadius: BorderRadius.circular(AppRadius.md),
-      border: Border.all(color: AppColors.birch),
-    ),
-    child: Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        InkWell(
-          onTap: () {
-            ChurnTelemetryService.instance.recordButtonTap(
-              'order_ticket_advanced_options_accordion',
-            );
-            setState(() => _isAdvancedOpen = !_isAdvancedOpen);
-          },
+        decoration: BoxDecoration(
+          color: AppColors.pureWhite,
           borderRadius: BorderRadius.circular(AppRadius.md),
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-            child: Row(
-              children: [
+          border: Border.all(color: AppColors.birch),
+        ),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          InkWell(
+            onTap: () {
+              ChurnTelemetryService.instance.recordButtonTap('order_ticket_advanced_options_accordion');
+              setState(() => _isAdvancedOpen = !_isAdvancedOpen);
+            },
+            borderRadius: BorderRadius.circular(AppRadius.md),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+              child: Row(children: [
                 Expanded(
-                  child: Text(
-                    'Advanced · disclosed qty, market protection',
-                    style: AppFonts.sans(
-                      size: 13,
-                      weight: FontWeight.w600,
-                      color: AppColors.ink,
-                    ),
-                  ),
+                  child: Text('Advanced · disclosed qty, market protection',
+                      style: AppFonts.sans(size: 13, weight: FontWeight.w600, color: AppColors.ink)),
                 ),
-                Icon(
-                  _isAdvancedOpen
-                      ? Icons.expand_less_rounded
-                      : Icons.expand_more_rounded,
-                  color: AppColors.ink4,
-                ),
-              ],
+                Icon(_isAdvancedOpen ? Icons.expand_less_rounded : Icons.expand_more_rounded, color: AppColors.ink4),
+              ]),
             ),
           ),
-        ),
-        if (_isAdvancedOpen)
-          Padding(
-            padding: const EdgeInsets.fromLTRB(14, 0, 14, 14),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Row(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          _label('Disclosed qty'),
-                          _field(_disclosedQtyController, decimal: false),
-                        ],
-                      ),
-                    ),
-                    const SizedBox(width: 10),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          _label('Minutes'),
-                          _field(
-                            _minutes,
-                            enabled: _validity == 'Minutes',
-                            hint: '1 minute',
-                            decimal: false,
-                          ),
-                        ],
-                      ),
-                    ),
-                  ],
-                ),
+          if (_isAdvancedOpen)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(14, 0, 14, 14),
+              child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  Expanded(
+                    child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                      _label('Disclosed qty'),
+                      _field(_disclosedQtyController, decimal: false),
+                    ]),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                      _label('Minutes'),
+                      _field(_minutes, enabled: _validity == 'Minutes', hint: '1 minute', decimal: false),
+                    ]),
+                  ),
+                ]),
                 const SizedBox(height: 8),
                 SwitchListTile(
                   contentPadding: EdgeInsets.zero,
-                  title: Text(
-                    'Market protection',
-                    style: AppFonts.sans(
-                      size: 14,
-                      weight: FontWeight.w600,
-                      color: AppColors.ink,
-                    ),
-                  ),
-                  subtitle: Text(
-                    'Caps how far a market order can fill from the last price.',
-                    style: AppText.bodySmall,
-                  ),
+                  title: Text('Market protection', style: AppFonts.sans(size: 14, weight: FontWeight.w600, color: AppColors.ink)),
+                  subtitle: Text('Caps how far a market order can fill from the last price.', style: AppText.bodySmall),
                   value: _isMarketProtection,
                   onChanged: (v) {
-                    ChurnTelemetryService.instance.recordButtonTap(
-                      'order_ticket_market_protection_switch',
-                    );
+                    ChurnTelemetryService.instance.recordButtonTap('order_ticket_market_protection_switch');
                     setState(() => _isMarketProtection = v);
                   },
                 ),
-              ],
+              ]),
             ),
-          ),
-      ],
-    ),
-  );
+        ]),
+      );
 
   /// One-line "Required + charges · Avail." summary (tap for the full bill),
   /// then the expired notice, the top-up prompt, or the swipe to place.
   Widget _footer(double walletBalance, Color color) {
     final chargesNative = _chargesPreview['total_charges'] ?? 0.0;
-    final marginRequiredInr = Money.inrValueOf(
-      _marginRequired,
-      market: widget.quote.market,
-    );
-    final chargesInr = Money.inrValueOf(
-      chargesNative,
-      market: widget.quote.market,
-    );
-    final totalRequiredInr =
-        marginRequiredInr + (_marginRequired > 0 ? chargesInr : 0.0);
-    final insufficient =
-        totalRequiredInr > walletBalance &&
-        _quantityValue > 0 &&
-        !widget.isExitOrder;
-    final requiredLabel = _inputByMoney && _isFractional
-        ? 'Amount'
-        : ((widget.instrumentType == 'OPTION' && _isBuy)
-              ? 'Total'
-              : 'Required');
-    TextSpan mono(String t, {Color? c}) => TextSpan(
-      text: t,
-      style: AppFonts.mono(size: 12, color: c ?? AppColors.ink),
-    );
+    final marginRequiredInr = Money.inrValueOf(_marginRequired, market: widget.quote.market);
+    final chargesInr = Money.inrValueOf(chargesNative, market: widget.quote.market);
+    final totalRequiredInr = marginRequiredInr + (_marginRequired > 0 ? chargesInr : 0.0);
+    final insufficient = totalRequiredInr > walletBalance && _quantityValue > 0 && !widget.isExitOrder;
+    final requiredLabel =
+        _inputByMoney && _isFractional ? 'Amount' : ((widget.instrumentType == 'OPTION' && _isBuy) ? 'Total' : 'Required');
+    TextSpan mono(String t, {Color? c}) => TextSpan(text: t, style: AppFonts.mono(size: 12, color: c ?? AppColors.ink));
 
     return Container(
       padding: const EdgeInsets.fromLTRB(AppSpacing.lg, 12, AppSpacing.lg, 16),
-      decoration: BoxDecoration(
-        color: AppColors.pureWhite,
-        border: Border(top: BorderSide(color: AppColors.birch)),
-      ),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          if (_showSummary && _quantityValue > 0)
-            _buildChargeBreakdownPanel(color),
-          InkWell(
-            onTap: _quantityValue > 0
-                ? () {
-                    ChurnTelemetryService.instance.recordButtonTap(
-                      'order_ticket_charges_summary_accordion',
-                    );
-                    setState(() => _showSummary = !_showSummary);
-                  }
-                : null,
-            child: Row(
-              children: [
-                Expanded(
-                  child: Text.rich(
-                    TextSpan(
-                      style: AppFonts.sans(size: 12, color: AppColors.ink4),
-                      children: [
-                        TextSpan(text: '$requiredLabel '),
-                        mono(
-                          Money.instrument(
-                            _marginRequired,
-                            market: widget.quote.market,
-                          ),
-                        ),
-                        const TextSpan(text: ' + charges '),
-                        mono(
-                          Money.instrument(
-                            chargesNative,
-                            market: widget.quote.market,
-                          ),
-                          c: AppColors.ink4,
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
-                Text.rich(
-                  TextSpan(
-                    style: AppFonts.sans(size: 12, color: AppColors.ink4),
-                    children: [
-                      const TextSpan(text: 'Avail. '),
-                      mono(
-                        Money.wallet(walletBalance),
-                        c: insufficient ? AppColors.bear : AppColors.ink,
-                      ),
-                    ],
-                  ),
-                ),
-                if (_quantityValue > 0)
-                  Icon(
-                    _showSummary
-                        ? Icons.expand_more_rounded
-                        : Icons.expand_less_rounded,
-                    size: 18,
-                    color: AppColors.ink4,
-                  ),
-              ],
+      decoration: BoxDecoration(color: AppColors.pureWhite, border: Border(top: BorderSide(color: AppColors.birch))),
+      child: Column(mainAxisSize: MainAxisSize.min, children: [
+        if (_showSummary && _quantityValue > 0) _buildChargeBreakdownPanel(color),
+        InkWell(
+          onTap: _quantityValue > 0
+              ? () {
+                  ChurnTelemetryService.instance.recordButtonTap('order_ticket_charges_summary_accordion');
+                  setState(() => _showSummary = !_showSummary);
+                }
+              : null,
+          child: Row(children: [
+            Expanded(
+              child: Text.rich(TextSpan(style: AppFonts.sans(size: 12, color: AppColors.ink4), children: [
+                TextSpan(text: '$requiredLabel '),
+                mono(Money.instrument(_marginRequired, market: widget.quote.market)),
+                const TextSpan(text: ' + charges '),
+                mono(Money.instrument(chargesNative, market: widget.quote.market), c: AppColors.ink4),
+              ])),
             ),
+            Text.rich(TextSpan(style: AppFonts.sans(size: 12, color: AppColors.ink4), children: [
+              const TextSpan(text: 'Avail. '),
+              mono(Money.wallet(walletBalance), c: insufficient ? AppColors.bear : AppColors.ink),
+            ])),
+            if (_quantityValue > 0)
+              Icon(_showSummary ? Icons.expand_more_rounded : Icons.expand_less_rounded, size: 18, color: AppColors.ink4),
+          ]),
+        ),
+        const SizedBox(height: 10),
+        if (_isContractExpired)
+          Container(
+            width: double.infinity,
+            padding: const EdgeInsets.symmetric(vertical: 14),
+            decoration: BoxDecoration(
+              color: AppColors.bearLight,
+              borderRadius: BorderRadius.circular(AppRadius.md),
+              border: Border.all(color: AppColors.bear.withValues(alpha: 0.3)),
+            ),
+            child: Row(mainAxisAlignment: MainAxisAlignment.center, children: [
+              Icon(Icons.error_outline_rounded, color: AppColors.bear, size: 18),
+              const SizedBox(width: 8),
+              Text('CONTRACT EXPIRED', style: AppFonts.sans(size: 13, weight: FontWeight.w700, color: AppColors.bear, spacing: 0.8)),
+            ]),
+          )
+        else if (insufficient)
+          Container(
+            width: double.infinity,
+            padding: const EdgeInsets.all(12),
+            decoration: BoxDecoration(
+              color: AppColors.bearLight,
+              borderRadius: BorderRadius.circular(AppRadius.md),
+              border: Border.all(color: AppColors.bear.withValues(alpha: 0.3)),
+            ),
+            child: Row(children: [
+              Icon(Icons.account_balance_wallet_outlined, color: AppColors.bear, size: 20),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  Text('Insufficient balance', style: AppFonts.sans(size: 13, weight: FontWeight.w700, color: AppColors.bear)),
+                  const SizedBox(height: 2),
+                  Text('You need ${Money.wallet(totalRequiredInr - walletBalance)} more to place this order.',
+                      style: AppFonts.mono(size: 11, color: AppColors.ink3)),
+                ]),
+              ),
+              const SizedBox(width: 8),
+              ElevatedButton(
+                onPressed: () async {
+                  final auth = context.read<AuthService>();
+                  await Navigator.of(context).push(MaterialPageRoute(builder: (_) => const SubscribeScreen(initialTabIndex: 1)));
+                  if (mounted) await auth.refreshUser();
+                },
+                style: ElevatedButton.styleFrom(minimumSize: const Size(0, 40), padding: const EdgeInsets.symmetric(horizontal: 16)),
+                child: const Text('Top up'),
+              ),
+            ]),
+          )
+        else ...[
+          // F&O allowance, so a free user sees "2 of 3 left" before the trade, not after.
+          if (widget.instrumentType != 'EQUITY' && !widget.isExitOrder)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 8),
+              child: Align(alignment: Alignment.centerLeft, child: UsageChip(feature: PlanFeature.foTrades, noun: 'F&O trades')),
+            ),
+          SwipeButton(
+            text: _isBuy ? 'Swipe to buy' : 'Swipe to sell',
+            color: color,
+            textColor: _onSide,
+            isLoading: _isLoading,
+            onSwipeComplete: () {
+              ChurnTelemetryService.instance.recordButtonTap('order_ticket_swipe_to_execute_slider', extra: {'sym': widget.quote.symbol});
+              _submitOrder();
+            },
           ),
-          const SizedBox(height: 10),
-          if (_isContractExpired)
-            Container(
-              width: double.infinity,
-              padding: const EdgeInsets.symmetric(vertical: 14),
-              decoration: BoxDecoration(
-                color: AppColors.bearLight,
-                borderRadius: BorderRadius.circular(AppRadius.md),
-                border: Border.all(
-                  color: AppColors.bear.withValues(alpha: 0.3),
-                ),
-              ),
-              child: Row(
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: [
-                  Icon(
-                    Icons.error_outline_rounded,
-                    color: AppColors.bear,
-                    size: 18,
-                  ),
-                  const SizedBox(width: 8),
-                  Text(
-                    'CONTRACT EXPIRED',
-                    style: AppFonts.sans(
-                      size: 13,
-                      weight: FontWeight.w700,
-                      color: AppColors.bear,
-                      spacing: 0.8,
-                    ),
-                  ),
-                ],
-              ),
-            )
-          else if (insufficient)
-            Container(
-              width: double.infinity,
-              padding: const EdgeInsets.all(12),
-              decoration: BoxDecoration(
-                color: AppColors.bearLight,
-                borderRadius: BorderRadius.circular(AppRadius.md),
-                border: Border.all(
-                  color: AppColors.bear.withValues(alpha: 0.3),
-                ),
-              ),
-              child: Row(
-                children: [
-                  Icon(
-                    Icons.account_balance_wallet_outlined,
-                    color: AppColors.bear,
-                    size: 20,
-                  ),
-                  const SizedBox(width: 10),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          'Insufficient balance',
-                          style: AppFonts.sans(
-                            size: 13,
-                            weight: FontWeight.w700,
-                            color: AppColors.bear,
-                          ),
-                        ),
-                        const SizedBox(height: 2),
-                        Text(
-                          'You need ${Money.wallet(totalRequiredInr - walletBalance)} more to place this order.',
-                          style: AppFonts.mono(size: 11, color: AppColors.ink3),
-                        ),
-                      ],
-                    ),
-                  ),
-                  const SizedBox(width: 8),
-                  ElevatedButton(
-                    onPressed: () async {
-                      final auth = context.read<AuthService>();
-                      await Navigator.of(context).push(
-                        MaterialPageRoute(
-                          builder: (_) =>
-                              const SubscribeScreen(initialTabIndex: 1),
-                        ),
-                      );
-                      if (mounted) await auth.refreshUser();
-                    },
-                    style: ElevatedButton.styleFrom(
-                      minimumSize: const Size(0, 40),
-                      padding: const EdgeInsets.symmetric(horizontal: 16),
-                    ),
-                    child: const Text('Top up'),
-                  ),
-                ],
-              ),
-            )
-          else ...[
-            // F&O allowance, so a free user sees "2 of 3 left" before the trade, not after.
-            if (widget.instrumentType != 'EQUITY' && !widget.isExitOrder)
-              Padding(
-                padding: const EdgeInsets.only(bottom: 8),
-                child: Align(
-                  alignment: Alignment.centerLeft,
-                  child: UsageChip(
-                    feature: PlanFeature.foTrades,
-                    noun: 'F&O trades',
-                  ),
-                ),
-              ),
-            SwipeButton(
-              text: _isBuy ? 'Swipe to buy' : 'Swipe to sell',
-              color: color,
-              textColor: _onSide,
-              isLoading: _isLoading,
-              onSwipeComplete: () {
-                ChurnTelemetryService.instance.recordButtonTap(
-                  'order_ticket_swipe_to_execute_slider',
-                  extra: {'sym': widget.quote.symbol},
-                );
-                _submitOrder();
-              },
-            ),
-          ],
         ],
-      ),
+      ]),
     );
   }
 }
