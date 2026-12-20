@@ -13,11 +13,13 @@ entry here, at the top, before arming.
 
 ## 2.1.2 (versionCode 72)
 
-Day 3 of the 100-ideas plan, built on 2.1.1 (71). Last week's winners card on the Titans Cup screen (idea 23, app part); it stays hidden after a week nobody was ranked in. Server items for Day 3 (Sunday Cup push, push one hour after a first trade, round-the-clock crypto price alerts) are in supabase/migrations/20261219000000_day3_cup_sunday_first_trade_crypto_alerts.sql and wait for Manav's yes. Minimum version stays 2.0.9.
+Days 3 and 4 of the 100-ideas plan, built on 2.1.1 (71). Last week's winners card on the Titans Cup screen (idea 23, app part), hidden after a week nobody was ranked in. A "New week" tag on the Home Cup card for the first 36 hours (idea 21, app part). The Cup join card says how many players have joined (idea 34). After a first trade from Home, one sheet offers the Cup with Join in one tap, shown once and only when the player can join (idea 35). Server: Day 3 migration is live since 19 Dec; the Day 4 migration (Monday kickoff push, Wednesday rank push) waits for Manav's yes. Minimum version stays 2.0.9.
 
 ### Play Store "What's new" (paste this)
 
 ```
+• A fresh Titans Cup every week: see when a new week starts and how many players have joined
+• After your first trade, join the Titans Cup in one tap
 • See last week's Titans Cup winners right on the Cup screen
 • Small fixes and improvements
 ```

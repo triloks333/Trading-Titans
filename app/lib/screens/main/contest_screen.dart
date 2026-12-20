@@ -255,6 +255,14 @@ class _ContestScreenState extends State<ContestScreen> {
         Text('Everyone starts with the same ${Money.wallet((c['starting_cash'] as num?) ?? 0)}', style: AppText.bodyBold),
         const SizedBox(height: AppSpacing.xs),
         Text('Your main wallet is not touched. Highest balance on Sunday night wins a badge and XP.', style: AppText.body),
+        if (((_current?['entrants'] as num?) ?? 0) > 0) ...[
+          const SizedBox(height: AppSpacing.xs),
+          Text(
+            '${_current!['entrants']} player${_current!['entrants'] == 1 ? ' has' : 's have'} joined this week.',
+            key: const Key('contest_entrants_line'),
+            style: AppText.bodyBold,
+          ),
+        ],
         const SizedBox(height: AppSpacing.md),
         if (canJoin)
           SizedBox(

@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import '../core/money.dart';
 import '../core/theme.dart';
@@ -124,7 +125,7 @@ class _HomeCupCardState extends State<HomeCupCard> {
                 Icon(Icons.emoji_events_rounded, color: AppColors.titanGold),
                 const SizedBox(width: AppSpacing.sm),
                 Expanded(child: Text(contest['title']?.toString() ?? 'Titans Cup', style: AppText.cardTitle)),
-                if (reason == 'excluded') _previewTag(),
+                if (reason == 'excluded') _previewTag() else if (entry == null && cupIsNewWeek(contest, now: now)) _newWeekTag(),
               ]),
               const SizedBox(height: AppSpacing.sm),
               Text(countdown, key: const Key('home_cup_countdown'), style: AppFonts.mono(size: 14, weight: FontWeight.w600, color: AppColors.ink)),
@@ -154,6 +155,13 @@ class _HomeCupCardState extends State<HomeCupCard> {
     );
   }
 
+  Widget _newWeekTag() => Container(
+        key: const Key('home_cup_new_week'),
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+        decoration: AppCard.badge(AppColors.titanGold),
+        child: Text('NEW WEEK', style: AppText.badge.copyWith(color: AppColors.pureWhite)),
+      );
+
   Widget _previewTag() => Container(
         key: const Key('home_cup_preview'),
         padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
@@ -174,5 +182,124 @@ class _HomeCupCardState extends State<HomeCupCard> {
       Text(contestPct(ret), style: AppFonts.mono(size: 14, weight: FontWeight.w600, color: ret >= 0 ? AppColors.bull : AppColors.bear)),
       Icon(Icons.chevron_right_rounded, color: AppColors.ink4),
     ]);
+  }
+}
+
+
+/// True for the first 36 hours of a contest, when Home flags the Cup as a new week.
+bool cupIsNewWeek(Map<String, dynamic> contest, {DateTime? now}) {
+  final starts = DateTime.tryParse(contest['starts_at']?.toString() ?? '');
+  if (starts == null) return false;
+  final age = (now ?? DateTime.now()).difference(starts);
+  return !age.isNegative && age < const Duration(hours: 36);
+}
+
+const _cupPromptShownKey = 'cup_prompt_after_first_trade_shown';
+
+/// After a user's first trade from Home: one sheet that offers the Titans Cup,
+/// with Join in one tap. Shown once per install, and only when they can join.
+Future<void> maybeShowCupPromptAfterFirstTrade(BuildContext context, {ContestApi? api}) async {
+  final prefs = await SharedPreferences.getInstance();
+  if (prefs.getBool(_cupPromptShownKey) == true) return;
+  final contestApi = api ?? ContestService();
+  Map<String, dynamic> current;
+  try {
+    current = await contestApi.current();
+  } catch (_) {
+    return;
+  }
+  final contest = current['contest'];
+  if (current['can_join'] != true || contest is! Map || contest['id'] == null) return;
+  if (!context.mounted) return;
+  await prefs.setBool(_cupPromptShownKey, true);
+  ChurnTelemetryService.instance.recordButtonTap('cup_prompt_after_first_trade_shown');
+  await showModalBottomSheet<void>(
+    context: context,
+    backgroundColor: AppColors.pureWhite,
+    shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(AppRadius.xl))),
+    builder: (_) => CupJoinPrompt(api: contestApi, contest: Map<String, dynamic>.from(contest), entrants: (current['entrants'] as num?)?.toInt() ?? 0),
+  );
+}
+
+class CupJoinPrompt extends StatefulWidget {
+  const CupJoinPrompt({super.key, required this.api, required this.contest, required this.entrants});
+  final ContestApi api;
+  final Map<String, dynamic> contest;
+  final int entrants;
+
+  @override
+  State<CupJoinPrompt> createState() => _CupJoinPromptState();
+}
+
+class _CupJoinPromptState extends State<CupJoinPrompt> {
+  bool _joining = false;
+  String? _error;
+
+  Future<void> _join() async {
+    ChurnTelemetryService.instance.recordButtonTap('cup_prompt_join_btn');
+    setState(() {
+      _joining = true;
+      _error = null;
+    });
+    try {
+      await widget.api.join(widget.contest['id'] as String);
+      if (!mounted) return;
+      final messenger = ScaffoldMessenger.maybeOf(context);
+      Navigator.of(context).pop();
+      messenger?.showSnackBar(const SnackBar(content: Text("You're in the Titans Cup. Your contest cash is ready.")));
+    } catch (e) {
+      if (mounted) {
+        setState(() {
+          _joining = false;
+          _error = e.toString();
+        });
+      }
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final cash = Money.wallet((widget.contest['starting_cash'] as num?) ?? 0);
+    return SafeArea(
+      child: Padding(
+        padding: const EdgeInsets.all(AppSpacing.xl),
+        child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Row(children: [
+            Icon(Icons.emoji_events_rounded, color: AppColors.titanGold),
+            const SizedBox(width: AppSpacing.sm),
+            Expanded(child: Text('Nice first trade. Try the Titans Cup next?', style: AppText.cardTitle)),
+          ]),
+          const SizedBox(height: AppSpacing.sm),
+          Text(
+            'A free weekly contest. Everyone starts with the same $cash of contest cash, '
+            'and your main wallet is not touched.'
+            '${widget.entrants > 0 ? ' ${widget.entrants} player${widget.entrants == 1 ? ' is' : 's are'} in this week.' : ''}',
+            style: AppText.body,
+          ),
+          if (_error != null) ...[
+            const SizedBox(height: AppSpacing.sm),
+            Text(_error!, key: const Key('cup_prompt_error'), style: AppText.bodySmall.copyWith(color: AppColors.bear)),
+          ],
+          const SizedBox(height: AppSpacing.lg),
+          SizedBox(
+            width: double.infinity,
+            child: FilledButton(
+              key: const Key('cup_prompt_join'),
+              onPressed: _joining ? null : _join,
+              child: Text(_joining ? 'Joining…' : 'Join free'),
+            ),
+          ),
+          const SizedBox(height: AppSpacing.sm),
+          SizedBox(
+            width: double.infinity,
+            child: TextButton(
+              key: const Key('cup_prompt_later'),
+              onPressed: () => Navigator.of(context).pop(),
+              child: const Text('Not now'),
+            ),
+          ),
+        ]),
+      ),
+    );
   }
 }

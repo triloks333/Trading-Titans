@@ -224,6 +224,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
     if (traded == true && mounted) {
       setState(() => _needsFirstTrade = false);
       unawaited(_load());
+      unawaited(maybeShowCupPromptAfterFirstTrade(context));
     }
   }
 
