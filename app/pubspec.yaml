@@ -101,6 +101,9 @@ flutter:
     # self-contained file on purpose: it has to draw with no network.
     - assets/chart.html
     - assets/surya_yantra_icon-1.svg
+    # IBM Plex font files, so text keeps its font with no network. google_fonts
+    # looks here before it tries to download a font (Sentry TRADING-TITANS-A).
+    - google_fonts/
 
   # An image asset can refer to one or more resolution-specific "variants", see
   # https://flutter.dev/to/resolution-aware-images
