@@ -210,8 +210,8 @@ Future<void> maybeShowCupPromptAfterFirstTrade(BuildContext context, {ContestApi
   }
   final contest = current['contest'];
   if (current['can_join'] != true || contest is! Map || contest['id'] == null) return;
-  if (!context.mounted) return;
   await prefs.setBool(_cupPromptShownKey, true);
+  if (!context.mounted) return;
   ChurnTelemetryService.instance.recordButtonTap('cup_prompt_after_first_trade_shown');
   await showModalBottomSheet<void>(
     context: context,
