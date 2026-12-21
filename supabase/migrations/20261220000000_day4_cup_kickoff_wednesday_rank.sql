@@ -1,5 +1,4 @@
--- Day 4 of the 100-ideas plan. NOT APPLIED YET: waits for Manav's yes,
--- because both pushes reach real users.
+-- Day 4 of the 100-ideas plan. Applied to production on 21 Dec 2026 on Manav's yes.
 -- Idea 21: Monday 9 AM IST kickoff push for the new Titans Cup week.
 -- Idea 25: Wednesday 7 PM IST rank push for players in this week's Cup.
 
