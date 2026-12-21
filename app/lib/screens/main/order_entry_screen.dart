@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:google_fonts/google_fonts.dart';
@@ -16,6 +18,7 @@ import '../../services/churn_telemetry_service.dart';
 import '../../services/action_reaction_engine.dart';
 import '../../widgets/swipe_button.dart';
 import '../../widgets/info_tooltip.dart';
+import '../../widgets/order_feedback.dart';
 import 'subscribe_screen.dart';
 import '../../services/plan_service.dart';
 import '../../widgets/upgrade_sheet.dart';
@@ -358,21 +361,22 @@ class _OrderEntryScreenState extends State<OrderEntryScreen> {
       SupabaseService().evaluateChallenges();
 
       if (!mounted) return;
-      final side = _isBuy ? 'BUY' : 'SELL';
+      // A short buzz confirms the order the moment it lands.
+      HapticFeedback.mediumImpact();
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           // The removed local push was the instant signal for whether the order
           // filled or is still resting; the server push carries that a second or
-          // two later, so say it here rather than losing the immediacy. Any
-          // non-executed status keeps the original wording, which is accurate
-          // for a resting order.
-          content: Text(order.isExecuted
-              ? '$side order for ${widget.quote.symbol} executed!'
-              : 'Successfully placed $side order for ${widget.quote.symbol}!'),
+          // two later, so say it here, in plain words, rather than losing the
+          // immediacy.
+          content: Text(orderConfirmationText(order, isBuy: _isBuy, symbol: widget.quote.symbol)),
           backgroundColor: AppColors.bull,
         ),
       );
+      // The navigator outlives this screen, so the rating ask can follow it.
+      final navContext = Navigator.of(context).context;
       Navigator.pop(context); // Close screen
+      if (!_isBuy) unawaited(maybeAskForRating(navContext, order));
     } catch (e) {
       if (!mounted) return;
       if (e is PlanLimitException) {

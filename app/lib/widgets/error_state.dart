@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 import '../core/theme.dart';
 import '../services/churn_telemetry_service.dart';
+import 'report_issue_sheet.dart';
 
 /// A consistent "couldn't load" view: a friendly icon, plain-English message,
 /// and a Retry button. Used wherever a data load can fail, so every error
@@ -9,19 +10,48 @@ import '../services/churn_telemetry_service.dart';
 ///
 /// Scroll-friendly (works inside RefreshIndicator and fills available height
 /// while staying centered).
+/// True when [error] looks like the phone has no internet (DNS failure,
+/// refused or dropped connection, timeout), so the screen can say so plainly.
+bool isOfflineError(Object? error) {
+  if (error == null) return false;
+  final text = error.toString().toLowerCase();
+  return const [
+    'socketexception',
+    'failed host lookup',
+    'network is unreachable',
+    'connection refused',
+    'connection reset',
+    'connection closed',
+    'connection failed',
+    'timeoutexception',
+    'clientexception',
+    'no address associated',
+  ].any(text.contains);
+}
+
 class ErrorState extends StatelessWidget {
   final String message;
   final VoidCallback? onRetry;
+
+  /// The error that caused this view. When it looks like no internet, the
+  /// view says "You're offline" instead of the general message.
+  final Object? error;
+
+  /// Names the screen in a problem report opened from here.
+  final String? screen;
 
   const ErrorState({
     super.key,
     this.message = "Something went wrong while loading this.",
     this.onRetry,
+    this.error,
+    this.screen,
   });
 
   @override
   Widget build(BuildContext context) {
-    ChurnTelemetryService.instance.recordStateView('error_view');
+    final offline = isOfflineError(error);
+    ChurnTelemetryService.instance.recordStateView(offline ? 'offline_view' : 'error_view');
     return LayoutBuilder(
       builder: (context, constraints) {
         final minHeight =
@@ -43,12 +73,12 @@ class ErrorState extends StatelessWidget {
                         color: AppColors.bearLight,
                         shape: BoxShape.circle,
                       ),
-                      child: Icon(Icons.cloud_off_rounded,
+                      child: Icon(offline ? Icons.wifi_off_rounded : Icons.cloud_off_rounded,
                           size: 40, color: AppColors.bear),
                     ),
                     const SizedBox(height: AppSpacing.lg),
                     Text(
-                      "Couldn't load",
+                      offline ? "You're offline" : "Couldn't load",
                       textAlign: TextAlign.center,
                       style: GoogleFonts.ibmPlexSans(
                         fontSize: 17,
@@ -58,7 +88,7 @@ class ErrorState extends StatelessWidget {
                     ),
                     const SizedBox(height: 6),
                     Text(
-                      message,
+                      offline ? 'Check your internet connection, then tap Retry.' : message,
                       textAlign: TextAlign.center,
                       style: GoogleFonts.ibmPlexSans(
                         fontSize: 13,
@@ -89,6 +119,20 @@ class ErrorState extends StatelessWidget {
                           shape: RoundedRectangleBorder(
                             borderRadius: BorderRadius.circular(AppRadius.md),
                           ),
+                        ),
+                      ),
+                    ],
+                    if (!offline) ...[
+                      const SizedBox(height: AppSpacing.sm),
+                      TextButton(
+                        key: const Key('error_report_problem'),
+                        onPressed: () {
+                          ChurnTelemetryService.instance.recordStateAction('error_report_problem');
+                          showReportIssueSheet(context, screen: screen);
+                        },
+                        child: Text(
+                          'Report a problem',
+                          style: GoogleFonts.ibmPlexSans(fontWeight: FontWeight.w600, color: AppColors.ink3),
                         ),
                       ),
                     ],

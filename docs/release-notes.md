@@ -13,14 +13,15 @@ entry here, at the top, before arming.
 
 ## 2.1.2 (versionCode 72)
 
-Days 3 and 4 of the 100-ideas plan, built on 2.1.1 (71). Last week's winners card on the Titans Cup screen (idea 23, app part), hidden after a week nobody was ranked in. A "New week" tag on the Home Cup card for the first 36 hours (idea 21, app part). The Cup join card says how many players have joined (idea 34). After a first trade from Home, one sheet offers the Cup with Join in one tap, shown once and only when the player can join (idea 35). Server: Day 3 migration is live since 19 Dec; the Day 4 migration (Monday kickoff push, Wednesday rank push) waits for Manav's yes. Minimum version stays 2.0.9.
+Days 3 to 5 of the 100-ideas plan, built on 2.1.1 (71). Day 3: last week's winners card on the Cup screen (idea 23). Day 4: NEW WEEK tag on the Home Cup card (21), "N players have joined" on the join card (34), one-tap Cup sheet after a first trade (35). Day 5: Play rating ask after a profitable sale, at most every 60 days (93); "You're offline" error screens and a Report a problem link on error screens (86); plain order confirmations with a short vibration (91); Report a problem in Profile, with app version and screen added to the report (92). Server: Day 3 migration live since 19 Dec; Day 4 migration (Monday kickoff push, Wednesday rank push) waits for Manav's yes. Minimum version stays 2.0.9.
 
 ### Play Store "What's new" (paste this)
 
 ```
 • A fresh Titans Cup every week: see when a new week starts and how many players have joined
 • After your first trade, join the Titans Cup in one tap
-• See last week's Titans Cup winners right on the Cup screen
+• Clearer order confirmations that show exactly what you bought or sold
+• Friendlier screens when you're offline, and a Report a problem button in Profile
 • Small fixes and improvements
 ```
 

@@ -157,7 +157,7 @@ class _ContestScreenState extends State<ContestScreen> {
   Widget _body() {
     if (_loading) return const ListSkeleton();
     if (_error != null) {
-      return ErrorState(message: "We couldn't load the contest. Check your connection and try again.", onRetry: _load);
+      return ErrorState(message: "We couldn't load the contest. Please try again.", onRetry: _load, error: _error, screen: 'titans_cup');
     }
     final contest = _contest;
     return RefreshIndicator(
