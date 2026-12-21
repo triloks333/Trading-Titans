@@ -24,6 +24,25 @@ import '../../services/plan_service.dart';
 import '../../widgets/upgrade_sheet.dart';
 import '../../core/market_hours.dart';
 
+/// Opens the wallet top-up tab, then refreshes the balance.
+/// Takes the navigator and auth service rather than a `BuildContext`, because
+/// it is called from a snackbar that stays up after the order screen closes.
+/// Reading `context` there threw "Null check operator used on a null value"
+/// (TRADING-TITANS-9).
+Future<void> openWalletTopUp(
+  NavigatorState navigator,
+  AuthService auth, {
+  WidgetBuilder builder = _walletTopUpScreen,
+}) async {
+  if (!navigator.mounted) {
+    return;
+  }
+  await navigator.push(MaterialPageRoute<void>(builder: builder));
+  await auth.refreshUser();
+}
+
+Widget _walletTopUpScreen(BuildContext _) => const SubscribeScreen(initialTabIndex: 1);
+
 class OrderEntryScreen extends StatefulWidget {
   final Quote quote;
   final bool isBuy;
@@ -400,6 +419,10 @@ class _OrderEntryScreenState extends State<OrderEntryScreen> {
             .offerMarginTopUp(symbol: widget.quote.symbol, required: _marginRequired, available: available);
         if (!mounted) return;
       }
+      // The snackbar can outlive this screen, so its button must not use
+      // `context` (TRADING-TITANS-9).
+      final navigator = Navigator.of(context);
+      final auth = context.read<AuthService>();
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text(isInsufficient ? errText : 'Failed to place order: $errText'),
@@ -408,15 +431,9 @@ class _OrderEntryScreenState extends State<OrderEntryScreen> {
               ? SnackBarAction(
                   label: 'TOP UP',
                   textColor: Colors.white,
-                  onPressed: () async {
+                  onPressed: () {
                     ChurnTelemetryService.instance.recordButtonTap('order_ticket_insufficient_cash_topup_cta');
-                    final auth = context.read<AuthService>();
-                    await Navigator.of(context).push(
-                      MaterialPageRoute(
-                        builder: (_) => const SubscribeScreen(initialTabIndex: 1),
-                      ),
-                    );
-                    if (mounted) await auth.refreshUser();
+                    openWalletTopUp(navigator, auth);
                   },
                 )
               : null,

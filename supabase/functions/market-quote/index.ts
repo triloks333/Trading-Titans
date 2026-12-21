@@ -17,6 +17,7 @@ import {
   getDaysToExpiry,
   ParsedDerivative,
 } from "../_shared/fo_pricing.ts";
+import { normalizeCryptoSymbol } from "../_shared/crypto_symbol.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -110,7 +111,13 @@ async function handleRequest(req: Request): Promise<Response> {
   try {
     const url = new URL(req.url);
     const rawSymbol = url.searchParams.get("symbol") ?? "";
-    const market = (url.searchParams.get("market") ?? "stock").toLowerCase();
+    let market = (url.searchParams.get("market") ?? "stock").toLowerCase();
+    // Installed apps ask for a browsed commodity future with market=stock, which
+    // then 404s as SI=F.NS. A "=F" ticker is never an NSE stock, so price it as
+    // the commodity it is.
+    if (market === "stock" && /^[A-Z]{1,3}=F$/.test(rawSymbol.toUpperCase().trim())) {
+      market = COMMODITY_MARKET;
+    }
 
     // FX needs no symbol — there is only one pair — so answer before the
     // symbol guard below.
@@ -186,6 +193,14 @@ async function handleRequest(req: Request): Promise<Response> {
       quote = await attempt(() => fetchDerivativeQuote(derivative, rawSymbol), errors, "synthetic_fo");
     } else {
       quote = await attempt(() => fetchYahooStockQuote(symbol), errors, "yahoo");
+    }
+
+    // Same app bug for coins: BTC asked for as a stock 404s as BTC.NS. Only after
+    // the Indian lookup has failed, so a real NSE ticker is never repriced.
+    if ((!quote || quote.price <= 0) && market === "stock" && !derivative && CRYPTO_IDS[symbol]) {
+      quote = await attempt(() => fetchCoinDcxQuote(symbol), errors, "coindcx");
+      quote ??= await attempt(() => fetchBinanceQuote(symbol), errors, "binance");
+      quote ??= await attempt(() => fetchCoinGeckoQuote(symbol), errors, "coingecko");
     }
 
     if (!quote || quote.price <= 0) {
@@ -476,12 +491,12 @@ function normalizeSymbol(symbol: string, market: string): string {
       s = s.split("-")[0].split(" ")[0];
     }
     if (s === "ZOMATO") s = "ETERNAL";
+  } else if (market === "crypto") {
+    // Strips any pair suffix (USDT, USD, INR...) and aliases MATIC -> POL.
+    // `BTCUSD` used to survive untouched and 404 on every price-feed pass.
+    s = normalizeCryptoSymbol(s);
   } else {
     s = s.replace(/(USDT|INR)$/i, "");
-    // Polygon rebranded MATIC -> POL. CoinDCX dropped MATICINR entirely, so a
-    // MATIC lookup used to fall through to Binance's stale MATICUSDT and serve a
-    // price ~5x the real token (₹36 against POL's ₹7.46). Alias here so all three
-    // providers see POL, the same way ZOMATO -> ETERNAL is handled above.
     if (s === "MATIC") s = "POL";
   }
   return s;
