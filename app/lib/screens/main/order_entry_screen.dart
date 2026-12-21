@@ -43,6 +43,22 @@ Future<void> openWalletTopUp(
 
 Widget _walletTopUpScreen(BuildContext _) => const SubscribeScreen(initialTabIndex: 1);
 
+/// Units already held of the instrument being ordered, from the row
+/// `_loadHolding` read. A share holding stores units in `quantity`. An F&O
+/// position comes from `fo_positions`, which stores lots in `net_qty` and has
+/// no `quantity`, so reading `quantity` there threw a null cast every time the
+/// screen opened on an option or future the user already held
+/// (TRADING-TITANS-B). A missing figure counts as nothing held.
+double existingHeldUnits(Map<String, dynamic>? row, {required int lotSize}) {
+  if (row == null) return 0.0;
+  final quantity = row['quantity'] as num?;
+  if (quantity != null) return quantity.toDouble();
+  final lots = row['net_qty'] as num?;
+  if (lots == null) return 0.0;
+  final rowLotSize = (row['lot_size'] as num?)?.toDouble() ?? lotSize.toDouble();
+  return lots.toDouble() * rowLotSize;
+}
+
 class OrderEntryScreen extends StatefulWidget {
   final Quote quote;
   final bool isBuy;
@@ -282,9 +298,7 @@ class _OrderEntryScreenState extends State<OrderEntryScreen> {
     final isMarginDerivative = widget.instrumentType == 'FUTURE' || (widget.instrumentType == 'OPTION' && !_isBuy);
     final marginPct = isMarginDerivative ? 0.15 : 1.0;
     
-    final existingQty = _existingHolding != null 
-        ? (_existingHolding!['quantity'] as num).toDouble() 
-        : 0.0;
+    final existingQty = existingHeldUnits(_existingHolding, lotSize: _lotSize);
         
     if (existingQty != 0.0) {
       if (existingQty > 0 && !_isBuy) {
