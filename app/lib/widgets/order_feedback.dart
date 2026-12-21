@@ -42,8 +42,8 @@ bool shouldAskForRating({required bool done, DateTime? lastAsked, required DateT
 const playStoreUrl = 'https://play.google.com/store/apps/details?id=com.kwm.tradingtitans';
 
 /// Shows the rating ask after a profitable sale when [shouldAskForRating] allows.
-/// [context] must outlive the order screen, such as the navigator's own context.
-Future<void> maybeAskForRating(BuildContext context, Order order, {DateTime? now}) async {
+/// Takes the [navigator] because it outlives the order screen that just closed.
+Future<void> maybeAskForRating(NavigatorState navigator, Order order, {DateTime? now}) async {
   if (!order.isExecuted) return;
   final prefs = await SharedPreferences.getInstance();
   final last = prefs.getInt(_ratingLastKey);
@@ -55,10 +55,10 @@ Future<void> maybeAskForRating(BuildContext context, Order order, {DateTime? now
   );
   if (!ask) return;
   await prefs.setInt(_ratingLastKey, (now ?? DateTime.now()).millisecondsSinceEpoch);
-  if (!context.mounted) return;
+  if (!navigator.mounted) return;
   ChurnTelemetryService.instance.recordButtonTap('rating_ask_shown');
   final rate = await showDialog<bool>(
-    context: context,
+    context: navigator.context,
     builder: (dialogContext) => AlertDialog(
       title: Text('Nice profit! Enjoying Trading Titans?', style: AppText.cardTitle),
       content: Text('A quick rating on the Play Store helps other new traders find us.', style: AppText.body),

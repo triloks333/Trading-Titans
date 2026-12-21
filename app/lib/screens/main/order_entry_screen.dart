@@ -374,9 +374,9 @@ class _OrderEntryScreenState extends State<OrderEntryScreen> {
         ),
       );
       // The navigator outlives this screen, so the rating ask can follow it.
-      final navContext = Navigator.of(context).context;
-      Navigator.pop(context); // Close screen
-      if (!_isBuy) unawaited(maybeAskForRating(navContext, order));
+      final navigator = Navigator.of(context);
+      navigator.pop(); // Close screen
+      if (!_isBuy) unawaited(maybeAskForRating(navigator, order));
     } catch (e) {
       if (!mounted) return;
       if (e is PlanLimitException) {
