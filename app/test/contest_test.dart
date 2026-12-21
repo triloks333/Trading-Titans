@@ -196,8 +196,10 @@ void main() {
     });
 
     testWidgets('flags a new week until the player joins', (tester) async {
+      // A key per API, so the second pump builds a fresh card instead of
+      // reusing the first card's state (which already loaded "not joined").
       Widget at(ContestApi api) => _app(Scaffold(
-            body: ListView(children: [HomeCupCard(api: api, now: () => DateTime.utc(2026, 12, 14, 10))]),
+            body: ListView(children: [HomeCupCard(key: ObjectKey(api), api: api, now: () => DateTime.utc(2026, 12, 14, 10))]),
           ));
       await tester.pumpWidget(at(FakeContestApi()));
       await tester.pumpAndSettle();
