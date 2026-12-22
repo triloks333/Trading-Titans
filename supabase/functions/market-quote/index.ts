@@ -17,6 +17,7 @@ import {
   getDaysToExpiry,
   ParsedDerivative,
 } from "../_shared/fo_pricing.ts";
+import { loadVols, pickVol, readVolsOverRest } from "../_shared/option_vol.ts";
 import { normalizeCryptoSymbol } from "../_shared/crypto_symbol.ts";
 
 const corsHeaders = {
@@ -285,8 +286,10 @@ async function fetchDerivativeQuote(d: ParsedDerivative, originalSymbol: string)
     const T = daysLeft / 365.0;
     const T_prev = (daysLeft + 1.0) / 365.0;
 
-    const price = blackScholes(spotPrice, d.strike, T, d.optionType);
-    const prevClose = blackScholes(spotPrevClose, d.strike, T_prev, d.optionType);
+    const vol = pickVol(await loadVols(d.underlying, readVolsOverRest), d.expiry, d.strike);
+
+    const price = blackScholes(spotPrice, d.strike, T, d.optionType, undefined, vol);
+    const prevClose = blackScholes(spotPrevClose, d.strike, T_prev, d.optionType, undefined, vol);
     const change = round(price - prevClose, 2);
     const changePct = prevClose > 0 ? round((change / prevClose) * 100, 2) : 0;
 
@@ -294,11 +297,11 @@ async function fetchDerivativeQuote(d: ParsedDerivative, originalSymbol: string)
     let dayLow = price;
     if (spotQuote.day_high && spotQuote.day_low) {
       if (d.optionType === "CE") {
-        dayHigh = blackScholes(spotQuote.day_high, d.strike, T, "CE");
-        dayLow = blackScholes(spotQuote.day_low, d.strike, T, "CE");
+        dayHigh = blackScholes(spotQuote.day_high, d.strike, T, "CE", undefined, vol);
+        dayLow = blackScholes(spotQuote.day_low, d.strike, T, "CE", undefined, vol);
       } else {
-        dayHigh = blackScholes(spotQuote.day_low, d.strike, T, "PE");
-        dayLow = blackScholes(spotQuote.day_high, d.strike, T, "PE");
+        dayHigh = blackScholes(spotQuote.day_low, d.strike, T, "PE", undefined, vol);
+        dayLow = blackScholes(spotQuote.day_high, d.strike, T, "PE", undefined, vol);
       }
     }
 

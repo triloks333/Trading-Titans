@@ -3,8 +3,8 @@
  *
  * Guards the two rules that are easy to break and invisible when broken: crypto
  * USDT trades must come out in rupees at the INR pair's level (or the candle
- * jumps by the exchange premium), and an option must poll its underlying (or the
- * premium is drawn onto the underlying's candles).
+ * jumps by the exchange premium), and an option must be priced as itself, never from
+ * its underlying's cache row (or the share's price is drawn onto its candles).
  */
 
 import assert from 'node:assert/strict'
@@ -61,20 +61,25 @@ console.log('crypto: no anchor, no ticks')
   s.stop()
 }
 
-console.log('stocks: an option polls its underlying, not the contract')
+console.log('stocks: an option is priced as the contract, never as the share')
 {
   const urls: string[] = []
   ;(globalThis as { fetch?: unknown }).fetch = async (u: string) => {
     urls.push(u)
-    return new Response(JSON.stringify({ price: 2_500 }))
+    return new Response(JSON.stringify({ price: 31.5 }))
   }
   const ticks: Sample[] = []
   const s = streamLive('RELIANCE-2026-11-27-2500-CE', 'stock', (t) => ticks.push(t))
   await new Promise((r) => setTimeout(r, 50))
-  assert.match(urls[0]!, /symbol=RELIANCE&/)
+  assert.match(urls[0]!, /market-quote\?symbol=RELIANCE-2026-11-27-2500-CE&/)
   assert.equal(ticks.length, 1)
-  assert.equal(ticks[0]!.price, 2_500)
+  assert.equal(ticks[0]!.price, 31.5)
   s.stop()
+
+  urls.length = 0
+  const { fetchLiveQuote } = await import('./quote')
+  assert.equal((await fetchLiveQuote('RELIANCE-2026-11-27-2500-CE', 'stock'))!.price, 31.5)
+  assert.ok(urls.every((u) => !u.includes('quotes_cache')), 'the cache row is the share')
 }
 
 console.log('stream: all checks passed')
