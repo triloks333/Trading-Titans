@@ -16,6 +16,7 @@ import '../core/option_pricing.dart';
 import '../core/app_constants.dart';
 import 'currency_service.dart';
 import 'market_service.dart';
+import 'option_vol_service.dart';
 import 'fo_instruments_service.dart';
 import 'firebase_service.dart';
 import 'diagnostics_service.dart';
@@ -917,6 +918,10 @@ class SupabaseService {
       for (final key in keysToFetch)
         (symbol: key.split('\x1F')[0], market: key.split('\x1F')[1]),
     ]);
+    await OptionVolService.ensure([
+      for (final e in activeHoldingsMap.entries)
+        if (e.value['instrument_type'] == 'OPTION') foUnderlying(e.key.split('\x1F')[0]),
+    ]);
     final fetchedQuotes = [for (final key in keysToFetch) batch[key]];
     final quotesMap = <String, Quote?>{};
     for (int i = 0; i < keysToFetch.length; i++) {
@@ -978,6 +983,8 @@ class SupabaseService {
               spot: spot,
               daysToExpiry: days,
               entryPrice: avgPrice,
+              underlying: uparts[0],
+              expiry: DateTime.tryParse(expiryStr ?? ''),
             );
         currentPrice = mark(underlyingQuote?.price, daysLeft);
         previousClose = mark(underlyingQuote?.previousClose, math.max(0.0, daysLeft) + 1.0);
@@ -1270,12 +1277,13 @@ class SupabaseService {
   }
 
   Future<Quote?> getQuote(String symbol, String market, {String? expiryDate}) async {
-    final parts = symbol.split('-');
-    final isOption = parts.length >= 5 && (parts.last == 'CE' || parts.last == 'PE');
+    final option = MarketService.parseDerivative(symbol);
+    final isOption = option?.type == 'OPTION';
     final isFuture = symbol.contains(' FUT');
 
     if (market == 'stock' && (isOption || isFuture)) {
-      final underlyingSymbol = isOption ? parts[0] : symbol.split(' ')[0];
+      final underlyingSymbol = isOption ? option!.underlying : symbol.split(' ')[0];
+      if (isOption) await OptionVolService.ensure([underlyingSymbol]);
       final spotQuote = await MarketService.quote(underlyingSymbol, market);
       if (spotQuote == null) return null;
 
@@ -1299,29 +1307,26 @@ class SupabaseService {
       } else {
         // Option — priced with the shared Black-Scholes estimator so the LTP
         // matches the portfolio screen and the limit-fill engine exactly.
-        final strikePrice = double.tryParse(parts[4]) ?? 0.0;
-        final optType = parts.last;
+        final strikePrice = option!.strikePrice ?? 0.0;
+        final optType = option.optionType ?? 'CE';
+        final expiry = DateTime.tryParse(option.expiryDate ?? '');
 
         // Same reason as the futures branch above: theta decays against the
         // valuation time, not the wall clock, so a closed market holds its premium.
-        final daysToExpiry = MarketHours.daysToExpiry(
-          DateTime.tryParse(
-            '${parts[1]}-${parts[2].padLeft(2, '0')}-${parts[3].padLeft(2, '0')}',
-          ),
-        );
+        final daysToExpiry = MarketHours.daysToExpiry(expiry);
 
-        price = OptionPricing.optionPremium(
-          optionType: optType,
-          spot: spotQuote.price,
-          strike: strikePrice,
-          daysToExpiry: daysToExpiry,
-        );
-        previousClose = OptionPricing.optionPremium(
-          optionType: optType,
-          spot: spotQuote.previousClose,
-          strike: strikePrice,
-          daysToExpiry: daysToExpiry + 1.0,
-        );
+        double mark(double spot, double days) => OptionPricing.positionMark(
+              instrumentType: 'OPTION',
+              optionType: optType,
+              strike: strikePrice,
+              spot: spot,
+              daysToExpiry: days,
+              entryPrice: 0,
+              underlying: underlyingSymbol,
+              expiry: expiry,
+            );
+        price = mark(spotQuote.price, daysToExpiry);
+        previousClose = mark(spotQuote.previousClose, daysToExpiry + 1.0);
       }
 
       final change = price - previousClose;
@@ -1395,6 +1400,7 @@ class SupabaseService {
       return null;
     }
     if (rows.isEmpty) return null;
+    await OptionVolService.ensure([und]);
 
     final Map<String, List<Map<String, dynamic>>> byExpiry = {};
     for (final r in rows) {
@@ -1453,15 +1459,16 @@ class SupabaseService {
     double spot, double prevClose, double daysToExpiry,
     {num? realOi, num? realClose}
   ) {
+    final expiryDay = DateTime.tryParse(expiry);
     // Same Black-Scholes model as the fill engine (execute-pending-orders) and
     // Portfolio, so the chain shows the price an order actually fills at. The
     // real NSE close is kept as `nse_close` for the strike detail; it is not
     // used for pricing because the bhavcopy can be days old and untraded
     // contracts carry placeholder closes (e.g. a ₹1,495 OTM put with OI 0).
     final price = OptionPricing.optionPremium(
-      optionType: optType, spot: spot, strike: strike, daysToExpiry: daysToExpiry, symbol: clean);
+      optionType: optType, spot: spot, strike: strike, daysToExpiry: daysToExpiry, symbol: clean, expiry: expiryDay);
     final prev = OptionPricing.optionPremium(
-      optionType: optType, spot: prevClose, strike: strike, daysToExpiry: daysToExpiry + 1.0, symbol: clean);
+      optionType: optType, spot: prevClose, strike: strike, daysToExpiry: daysToExpiry + 1.0, symbol: clean, expiry: expiryDay);
     final change = price - prev;
     final changePct = prev > 0 ? (change / prev) * 100.0 : 0.0;
     // Open interest: use the REAL value from the NSE bhavcopy when available
@@ -1491,7 +1498,7 @@ class SupabaseService {
       'change': change,
       'change_pct': changePct,
       'open_interest': oi,
-      'implied_volatility': OptionPricing.sigmaFor(clean) * 100,
+      'implied_volatility': (OptionPricing.contractVol(clean, expiryDay, strike) ?? OptionPricing.sigmaFor(clean)) * 100,
       'volume': (oi * 0.4).round(),
       'bid': (price * 0.98 * 100).round() / 100,
       'ask': (price * 1.02 * 100).round() / 100,
@@ -3064,11 +3071,16 @@ class SupabaseService {
                 daysLeft = DateTime.parse(expiryDate).difference(DateTime.now()).inHours / 24.0;
               } catch (_) {}
             }
-            execPrice = OptionPricing.optionPremium(
+            await OptionVolService.ensure([underlyingSymbol]);
+            execPrice = OptionPricing.positionMark(
+              instrumentType: 'OPTION',
               optionType: optionType ?? 'CE',
-              spot: quote.price,
               strike: strike,
+              spot: quote.price,
               daysToExpiry: daysLeft,
+              entryPrice: 0,
+              underlying: underlyingSymbol,
+              expiry: DateTime.tryParse(expiryDate ?? ''),
             );
           }
         } else {
