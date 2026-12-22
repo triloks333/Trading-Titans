@@ -99,9 +99,13 @@ class Money {
   static double typedToInr(num typed) =>
       _svc.converter.convert(typed.toDouble(), from: display, to: Currency.inr);
 
-  /// Quantity precision: crypto trades in fractions, equities in whole units.
-  static String quantity(num value, {String? market}) =>
-      MarketHours.isFractional(market) ? value.toStringAsFixed(4) : value.toStringAsFixed(0);
+  /// Crypto and commodities show four decimals. Shares show "10", or "0.384615"
+  /// for part of a share.
+  static String quantity(num value, {String? market}) {
+    if (MarketHours.isFractional(market)) return value.toStringAsFixed(4);
+    final text = value.toStringAsFixed(6);
+    return text.replaceFirst(RegExp(r'\.?0+$'), '');
+  }
 
   /// True when the display currency differs from the stored one, so screens can
   /// show a "converted at" note where the real charge matters.

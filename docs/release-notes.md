@@ -15,9 +15,14 @@ entry here, at the top, before arming.
 
 Built on 2.1.2 (72). Fix: the order screen no longer crashes when you trade an option or future you already hold (commit f3b2cec, health thread). Day 6 of the 100-ideas plan: empty screens get one action (idea 7: Watchlist "Find stocks", Notifications "Explore markets", What-If search "Clear search"), and a Home card asks guests to add an email, with the Titans Cup as the reason (idea 9). Minimum version stays 2.0.9.
 
+Also in this version, once its migration and edge functions are live: orders wait until they fill or are cancelled, buy by amount (part shares), quick amounts, and real stop-losses behind the `stop_loss_enabled` flag. Leave the stop-loss line out of the copy below if that flag is still off.
+
 ### Play Store "What's new" (paste this)
 
 ```
+• Buy by amount, even part of a share: tap ₹500, ₹1,000 or Max
+• Orders now wait until they fill or you cancel them, US shares too
+• Stop-loss orders now watch the price for you
 • Fixed a crash when trading an option or future you already hold
 • Empty screens now point you to your next step
 • Guests can add an email from Home to join the Titans Cup and keep their progress

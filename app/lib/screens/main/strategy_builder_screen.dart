@@ -764,6 +764,8 @@ class _StrategyBuilderScreenState extends State<StrategyBuilderScreen> {
           strikePrice: l.strike,
           optionType: l.type,
           expiryDate: widget.expiry,
+          // Its own id: two equal legs are two orders, not a repeated tap.
+          clientOrderId: SupabaseService.newClientOrderId(),
         );
         placed++;
       } catch (e) {

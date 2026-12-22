@@ -2024,6 +2024,9 @@ class SupabaseService {
     String? expiryDate,
     bool isIntraday = false,
     bool isExitOrder = false,
+    double? amount,
+    double? triggerPrice,
+    String? clientOrderId,
   }) async {
     if (!_useServerPlaceOrder) {
       return _placeOrderLocal(
@@ -2053,6 +2056,9 @@ class SupabaseService {
       'isMarket': isMarket,
       'instrumentType': instrumentType,
       'isExitOrder': isExitOrder,
+      'amount': ?amount,
+      'triggerPrice': ?triggerPrice,
+      'clientOrderId': ?clientOrderId,
       'price': ?price,
       'strikePrice': ?strikePrice,
       'optionType': ?optionType,
@@ -3745,15 +3751,40 @@ class SupabaseService {
   /// look broken. AEROENTER sell 500 was placed at 149 and modified to 145.80,
   /// but only `price` moved, so it went on being tested against 149 while the
   /// card read 145.80 — an LTP of 146.03 looked like a missed fill and was not.
+  /// Rupees set aside for this user's waiting orders. Mirrors the rule in
+  /// place_pending_order; zero when it can't be read, since the server decides.
+  Future<double> cashSetAside() async {
+    try {
+      final user = currentUser;
+      if (user == null) return 0;
+      final rows = await client.from('orders').select('reserved_inr, waiting_reason').eq('user_id', user.id).eq('status', 'pending');
+      return (rows as List)
+          .where((r) => r['waiting_reason'] != 'insufficient_funds')
+          .fold<double>(0, (sum, r) => sum + ((r['reserved_inr'] as num?)?.toDouble() ?? 0));
+    } catch (_) {
+      return 0;
+    }
+  }
+
+  static String newClientOrderId() {
+    final random = math.Random.secure();
+    return List.generate(16, (_) => random.nextInt(256).toRadixString(16).padLeft(2, '0')).join();
+  }
+
   Future<void> modifyOrder({
     required String orderId,
     required double quantity,
     required double price,
     required bool isLimit,
+    double? triggerPrice,
+    double? amount,
   }) async {
     await _invokeOrderFunction('modify-order', {
       'orderId': orderId,
-      'quantity': quantity,
+      // An amount order has no share count to send: the fill decides it.
+      if (amount == null) 'quantity': quantity,
+      'amount': ?amount,
+      'triggerPrice': ?triggerPrice,
       // Omitted for a market order: it has no trigger, and the server rejects a
       // price change on one rather than storing a limit it should not have.
       if (isLimit) 'price': price,

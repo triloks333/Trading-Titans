@@ -849,7 +849,7 @@ class _PortfolioScreenState extends State<PortfolioScreen> {
         if (closed) _tag('CLOSED'),
         if (!closed && h.isShort) _tag('SHORT', fg: AppColors.bear, bg: AppColors.bearLight),
       ],
-      qtyAvg: '${h.quantity.abs().toStringAsFixed(MarketHours.isFractional(h.market) ? 6 : 0)} × ${Money.instrument(h.displayAvgPrice, market: h.market)}',
+      qtyAvg: '${MarketHours.isFractional(h.market) ? h.quantity.abs().toStringAsFixed(6) : Money.quantity(h.quantity.abs(), market: h.market)} × ${Money.instrument(h.displayAvgPrice, market: h.market)}',
       value: closed ? '—' : Money.instrument(h.displayCurrentPrice * h.quantity.abs(), market: h.market),
       pnl: pnl,
       up: h.displayPnl >= 0,
@@ -887,7 +887,7 @@ class _PortfolioScreenState extends State<PortfolioScreen> {
                   child: Text.rich(
                     TextSpan(children: [
                       TextSpan(text: 'Qty. ', style: muted),
-                      TextSpan(text: h.quantity.abs().toStringAsFixed(MarketHours.isFractional(h.market) ? 6 : 0), style: num),
+                      TextSpan(text: MarketHours.isFractional(h.market) ? h.quantity.abs().toStringAsFixed(6) : Money.quantity(h.quantity.abs(), market: h.market), style: num),
                       TextSpan(text: '  •  Avg. ', style: muted),
                       TextSpan(text: money(h.displayAvgPrice), style: num),
                     ]),

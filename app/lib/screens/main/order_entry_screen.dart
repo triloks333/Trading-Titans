@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' show max;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -6,8 +7,10 @@ import 'package:google_fonts/google_fonts.dart';
 import 'package:provider/provider.dart';
 
 import '../../core/theme.dart';
+import '../../core/currency.dart';
 import '../../core/money.dart';
 import '../../models/quote.dart';
+import '../../services/app_flags_service.dart';
 import '../../services/auth_service.dart';
 import '../../services/theme_service.dart';
 import '../../widgets/auth_kit.dart';
@@ -92,7 +95,7 @@ class _OrderEntryScreenState extends State<OrderEntryScreen> {
   /// (except on an exit, which closes a known side).
   late bool _isBuy = widget.isBuy;
   bool _showSummary = false;
-  final _atMarket = TextEditingController(), _minutes = TextEditingController();
+  final _atMarket = TextEditingController();
 
   late final TextEditingController _qtyController;
   final TextEditingController _priceController = TextEditingController();
@@ -108,7 +111,13 @@ class _OrderEntryScreenState extends State<OrderEntryScreen> {
   late bool _inputByMoney = widget.quote.market == 'commodity';
   
   bool _isAdvancedOpen = false;
-  String _validity = 'DAY';
+
+  /// Rupees already promised to this user's other waiting orders.
+  double _setAside = 0;
+
+  /// One id per order the user means to place, so a repeat of the same request
+  /// (double tap, retry on a bad connection) can't place it twice.
+  String? _clientOrderId, _clientOrderKey;
   
   bool _isLoading = false;
   Map<String, dynamic>? _existingHolding;
@@ -121,6 +130,18 @@ class _OrderEntryScreenState extends State<OrderEntryScreen> {
   /// Fractional, buy-by-amount instruments. A gold ounce costs more than a new
   /// user's whole wallet, so commodities need fractions just like crypto does.
   bool get _isFractional => widget.quote.market == 'crypto' || widget.quote.market == 'commodity';
+
+  /// Shares can be bought by amount too, part shares included. Selling shares
+  /// stays by quantity, and F&O trades in lots.
+  bool get _canUseAmount => !_isDerivative && (_isFractional || (_isBuy && !widget.isExitOrder));
+  bool get _moneyMode => _inputByMoney && _canUseAmount;
+
+  /// Hidden until the server that honours the trigger is live.
+  bool get _canStopLoss =>
+      !_isDerivative && !_isFractional && AppFlagsService.instance.isEnabled('stop_loss_enabled');
+
+  /// Units ordered: shares, coins, or lots times lot size.
+  double get _orderUnits => _isDerivative ? _quantityValue * _lotSize : _quantityValue;
 
   String get _exchangeLabel {
     switch (widget.quote.market) {
@@ -149,6 +170,7 @@ class _OrderEntryScreenState extends State<OrderEntryScreen> {
     if (_marketClosed) ActionReactionEngine.instance.marketClosedNote(widget.quote.market, widget.quote.symbol);
     _loadHolding();
     _loadLotSize();
+    _loadSetAside();
 
     double initialQty = 1.0;
     if (widget.prefilledQuantity != null) {
@@ -164,7 +186,9 @@ class _OrderEntryScreenState extends State<OrderEntryScreen> {
     
     final qtyStr = _isFractional 
         ? initialQty.toString() 
-        : initialQty.toInt().toString();
+        : _isDerivative
+            ? initialQty.toInt().toString()
+            : Money.quantity(initialQty, market: widget.quote.market);
 
     _priceController.text =
         Money.bare(widget.quote.price, from: Money.sourceFor(widget.quote.market));
@@ -191,6 +215,12 @@ class _OrderEntryScreenState extends State<OrderEntryScreen> {
     } catch (_) {
       // Keep the default lot size of 1 on failure; order can still proceed.
     }
+  }
+
+  Future<void> _loadSetAside() async {
+    if (widget.isExitOrder) return;
+    final sum = await SupabaseService().cashSetAside();
+    if (mounted && sum > 0) setState(() => _setAside = sum);
   }
 
   Future<void> _loadHolding() async {
@@ -241,7 +271,6 @@ class _OrderEntryScreenState extends State<OrderEntryScreen> {
     _disclosedQtyController.dispose();
     _moneyController.dispose();
     _atMarket.dispose();
-    _minutes.dispose();
     super.dispose();
   }
 
@@ -250,7 +279,7 @@ class _OrderEntryScreenState extends State<OrderEntryScreen> {
   }
 
   double get _quantityValue {
-    if (_inputByMoney && _isFractional) {
+    if (_moneyMode) {
       // The amount is typed in the user's display currency, but _price is in the
       // instrument's own currency. Convert before dividing, or a dollar-entered
       // amount would buy ~88x too much.
@@ -258,10 +287,12 @@ class _OrderEntryScreenState extends State<OrderEntryScreen> {
         double.tryParse(_moneyController.text) ?? 0.0,
         market: widget.quote.market,
       );
-      if (_price > 0) return money / _price;
-      return 0.0;
+      if (_price <= 0) return 0.0;
+      // Charges come out of the amount, as they do on the server.
+      final units = money / _price;
+      return max(0.0, (money - (_charges(units)['total_charges'] ?? 0)) / _price);
     }
-    if (_isFractional) {
+    if (!_isDerivative) {
       return double.tryParse(_qtyController.text) ?? 0.0;
     }
     return (int.tryParse(_qtyController.text) ?? 0).toDouble();
@@ -288,13 +319,7 @@ class _OrderEntryScreenState extends State<OrderEntryScreen> {
     // Exit orders (closing existing positions) never require new capital
     if (widget.isExitOrder) return 0.0;
 
-    if (_inputByMoney && _isFractional) {
-      // Compared against the wallet, which is rupees, so the typed figure has to
-      // come back to rupees regardless of what is being displayed.
-      return Money.typedToInr(double.tryParse(_moneyController.text) ?? 0.0);
-    }
-
-    final orderQty = _isFractional ? _quantityValue : (_quantityValue * _lotSize);
+    final orderQty = _orderUnits;
     final isMarginDerivative = widget.instrumentType == 'FUTURE' || (widget.instrumentType == 'OPTION' && !_isBuy);
     final marginPct = isMarginDerivative ? 0.15 : 1.0;
     
@@ -332,7 +357,29 @@ class _OrderEntryScreenState extends State<OrderEntryScreen> {
     return DateTime.now().isAfter(cutoff);
   }
 
+  /// The trigger in the instrument's own currency, or null when this isn't a stop.
+  double? get _triggerPrice {
+    if (!_isStoploss || !_canStopLoss) return null;
+    final typed = double.tryParse(_triggerPriceController.text);
+    return typed == null ? 0 : Money.fromDisplay(typed, market: widget.quote.market);
+  }
+
+  /// What is wrong with the trigger, in plain words, or null.
+  String? get _triggerProblem {
+    final trigger = _triggerPrice;
+    if (trigger == null) return null;
+    if (trigger <= 0) return 'Enter the trigger price for your stop-loss.';
+    if (_isBuy ? trigger <= widget.quote.price : trigger >= widget.quote.price) {
+      return 'The trigger price must be ${_isBuy ? 'above' : 'below'} the current price.';
+    }
+    if (!_isMarket && (_isBuy ? _price < trigger : _price > trigger)) {
+      return 'The limit price can\'t be ${_isBuy ? 'below' : 'above'} the trigger price.';
+    }
+    return null;
+  }
+
   Future<void> _submitOrder() async {
+    if (_isLoading) return;
     if (_isContractExpired) {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
@@ -345,14 +392,31 @@ class _OrderEntryScreenState extends State<OrderEntryScreen> {
 
     if (_quantityValue <= 0) {
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(_inputByMoney && _isFractional
+        SnackBar(content: Text(_moneyMode
           ? 'Please enter an amount to invest.'
           : 'Please enter a valid quantity.')),
       );
       return;
     }
 
+    final triggerProblem = _triggerProblem;
+    if (triggerProblem != null) {
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(triggerProblem)));
+      return;
+    }
+
     setState(() => _isLoading = true);
+
+    // Rupees to spend. The server turns them into shares at the fill price.
+    final amountInr = _moneyMode && _isBuy && !widget.isExitOrder
+        ? Money.typedToInr(double.tryParse(_moneyController.text) ?? 0.0)
+        : null;
+    // Changing the ticket makes it a different order, so it gets a new id.
+    final key = '$_isBuy|$_orderType|$_price|$_triggerPrice|$amountInr|${amountInr == null ? _orderUnits : ''}';
+    if (key != _clientOrderKey) {
+      _clientOrderKey = key;
+      _clientOrderId = SupabaseService.newClientOrderId();
+    }
 
     try {
       final authProvider = context.read<AuthService>();
@@ -360,7 +424,10 @@ class _OrderEntryScreenState extends State<OrderEntryScreen> {
         symbol: widget.quote.symbol,
         market: widget.quote.market,
         side: _isBuy ? 'buy' : 'sell',
-        quantity: _isFractional ? _quantityValue : (_quantityValue * _lotSize),
+        quantity: _orderUnits,
+        amount: amountInr,
+        triggerPrice: _triggerPrice,
+        clientOrderId: _clientOrderId,
         price: _price,
         isMarket: _isMarket,
         instrumentType: widget.instrumentType,
@@ -372,7 +439,7 @@ class _OrderEntryScreenState extends State<OrderEntryScreen> {
 
       ChurnTelemetryService.instance.recordTradePlaced(
           symbol: widget.quote.symbol, side: _isBuy ? 'buy' : 'sell',
-          qty: _isFractional ? _quantityValue : (_quantityValue * _lotSize), segment: widget.instrumentType);
+          qty: _orderUnits, segment: widget.instrumentType);
       await authProvider.refreshUser(); // Update wallet balance
       if (widget.instrumentType != 'EQUITY') PlanService.instance.refreshUsage();
 
@@ -468,7 +535,7 @@ class _OrderEntryScreenState extends State<OrderEntryScreen> {
       padding: const EdgeInsets.all(12),
       decoration: BoxDecoration(color: AppColors.cream, borderRadius: BorderRadius.circular(AppRadius.md)),
       child: Text(
-        'This market is closed${opens.isEmpty ? '' : ' ($opens)'}. Your order will wait as pending until it opens. '
+        'This market is closed${opens.isEmpty ? '' : ' ($opens)'}. Your order will wait, and stays until it fills or you cancel it. '
         'Crypto trades 24/7 if you want to trade now.',
         style: AppFonts.sans(size: 12, color: AppColors.ink3),
       ),
@@ -502,12 +569,14 @@ class _OrderEntryScreenState extends State<OrderEntryScreen> {
             children: [
               Icon(Icons.school_rounded, size: 14, color: AppColors.goldDeep),
               const SizedBox(width: 6),
-              Text(
-                'New here? Tap a term to learn',
-                style: GoogleFonts.ibmPlexSans(
-                  fontSize: 12,
-                  fontWeight: FontWeight.w700,
-                  color: AppColors.ink3,
+              Expanded(
+                child: Text(
+                  'New here? Tap a term to learn',
+                  style: GoogleFonts.ibmPlexSans(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w700,
+                    color: AppColors.ink3,
+                  ),
                 ),
               ),
             ],
@@ -594,14 +663,9 @@ class _OrderEntryScreenState extends State<OrderEntryScreen> {
         _isStoploss = t == 'SL' || t == 'SL-M';
       });
 
-  Widget _buildValidityOption(String title) =>
-      _chip(title == 'DAY' ? 'Day' : title, _validity == title, () {
-        ChurnTelemetryService.instance.recordButtonTap('order_ticket_validity_day_vs_ioc_btn');
-        setState(() => _validity = title);
-      });
+  Map<String, double> get _chargesPreview => _charges(_orderUnits);
 
-  Map<String, double> get _chargesPreview {
-    final qty = _isFractional ? _quantityValue : (_quantityValue * _lotSize);
+  Map<String, double> _charges(double qty) {
     if (qty <= 0 || widget.quote.market != 'stock') {
       return {
         'brokerage': 0, 'stamp_duty': 0, 'stt': 0,
@@ -613,13 +677,14 @@ class _OrderEntryScreenState extends State<OrderEntryScreen> {
       side: _isBuy ? 'buy' : 'sell',
       quantity: qty,
       price: _price,
-      isIntraday: _isIntraday,
+      // The server charges every share order at delivery rates.
+      isIntraday: false,
     );
   }
 
   Widget _buildChargeBreakdownPanel(Color color) {
     final charges = _chargesPreview;
-    final qty = _isFractional ? _quantityValue : (_quantityValue * _lotSize);
+    final qty = _orderUnits;
     final price = _price;
     final totalValue = qty * price;
     final totalCharges = charges['total_charges'] ?? 0.0;
@@ -703,7 +768,7 @@ class _OrderEntryScreenState extends State<OrderEntryScreen> {
           ),
           const SizedBox(height: 10),
           _buildBillRow(
-            '${_isFractional ? _quantityValue.toStringAsFixed(6) : qty.toStringAsFixed(0)} ${widget.quote.symbol} × ${Money.instrument(price, market: widget.quote.market)}',
+            '${_isFractional ? qty.toStringAsFixed(6) : Money.quantity(qty, market: widget.quote.market)} ${widget.quote.symbol} × ${Money.instrument(price, market: widget.quote.market)}',
             Money.instrument(totalValue, market: widget.quote.market),
             AppColors.ink,
             isMain: true,
@@ -916,8 +981,29 @@ class _OrderEntryScreenState extends State<OrderEntryScreen> {
       final v = (double.tryParse(_qtyController.text) ?? 0) + 0.01;
       _qtyController.text = v.toStringAsFixed(v < 1 ? 4 : 2);
     } else {
-      _qtyController.text = ((int.tryParse(_qtyController.text) ?? 0) + 1).toString();
+      _qtyController.text = Money.quantity((double.tryParse(_qtyController.text) ?? 0) + 1, market: widget.quote.market);
     }
+  }
+
+  /// Fills in an amount to spend, switching the ticket to amount.
+  void _quickAmount(double typed, String tapId) {
+    ChurnTelemetryService.instance.recordButtonTap(tapId);
+    setState(() => _inputByMoney = true);
+    _moneyController.text = typed == typed.roundToDouble() ? typed.toStringAsFixed(0) : typed.toStringAsFixed(2);
+  }
+
+  /// ₹500, ₹1,000 and Max: no more tapping + to build an order.
+  Widget _quickAmounts(double freeInr) {
+    // Round figures in the currency the user is typing in.
+    final small = Money.isConverted ? 5.0 : 500.0, large = Money.isConverted ? 10.0 : 1000.0;
+    // Rounded down, so Max never asks for a paisa more than there is.
+    final most = (Money.toDisplay(max(0.0, freeInr), from: Currency.inr) * 100).floorToDouble() / 100;
+    String label(double v) => '${Money.symbol}${v >= 1000 ? '1,000' : v.toStringAsFixed(0)}';
+    return _chipRow([
+      _chip(label(small), false, () => _quickAmount(small, 'order_ticket_quick_amount_small_btn')),
+      _chip(label(large), false, () => _quickAmount(large, 'order_ticket_quick_amount_large_btn')),
+      _chip('Max', false, most > 0 ? () => _quickAmount(most, 'order_ticket_quick_amount_max_btn') : null),
+    ]);
   }
 
   Widget _header() {
@@ -1040,9 +1126,10 @@ class _OrderEntryScreenState extends State<OrderEntryScreen> {
   @override
   Widget build(BuildContext context) {
     final walletBalance = context.watch<AuthService>().user?.walletBalance ?? 0.0;
+    final freeCash = max(0.0, walletBalance - _setAside);
     final color = _sideColor;
     final optionLabels = widget.instrumentType == 'OPTION';
-    final moneyMode = _inputByMoney && _isFractional;
+    final moneyMode = _moneyMode;
     final marketHint = Money.bare(widget.quote.price, from: Money.sourceFor(widget.quote.market));
 
     return Scaffold(
@@ -1080,7 +1167,7 @@ class _OrderEntryScreenState extends State<OrderEntryScreen> {
                 Text('ORDER TYPE', style: AppText.sectionLabel),
                 const SizedBox(height: 6),
                 _chipRow([
-                  for (final t in _isFractional ? const ['Market', 'Limit'] : const ['Market', 'Limit', 'SL', 'SL-M'])
+                  for (final t in _canStopLoss ? const ['Market', 'Limit', 'SL', 'SL-M'] : const ['Market', 'Limit'])
                     _chip(t, _orderType == t, () {
                       ChurnTelemetryService.instance.recordButtonTap(t == 'Market'
                           ? 'order_ticket_type_market_btn'
@@ -1093,13 +1180,13 @@ class _OrderEntryScreenState extends State<OrderEntryScreen> {
                 const SizedBox(height: 16),
                 if (_marketClosed) _closedNote(),
                 _buildTermHelp(),
-                if (_isFractional) ...[
+                if (_canUseAmount) ...[
                   _chipRow([
-                    _chip('Quantity', !_inputByMoney, () {
+                    _chip('Quantity', !_moneyMode, () {
                       ChurnTelemetryService.instance.recordButtonTap('order_ticket_input_by_qty_vs_money_toggle');
                       setState(() => _inputByMoney = false);
                     }),
-                    _chip('Amount (${Money.symbol})', _inputByMoney, () {
+                    _chip('Amount (${Money.symbol})', _moneyMode, () {
                       ChurnTelemetryService.instance.recordButtonTap('order_ticket_input_by_qty_vs_money_toggle');
                       setState(() => _inputByMoney = true);
                     }),
@@ -1110,7 +1197,10 @@ class _OrderEntryScreenState extends State<OrderEntryScreen> {
                   _label('Amount to invest'),
                   _field(_moneyController, prefix: Money.symbol),
                   const SizedBox(height: 6),
-                  Text('Fractional quantity is calculated from the amount: ≈ ${_quantityValue.toStringAsFixed(8)} ${widget.quote.symbol}',
+                  Text(
+                      _isFractional
+                          ? 'Fractional quantity is calculated from the amount: ≈ ${_quantityValue.toStringAsFixed(8)} ${widget.quote.symbol}'
+                          : 'About ${Money.quantity(_quantityValue, market: widget.quote.market)} ${widget.quote.symbol}, charges included. You can own part of a share.',
                       style: AppFonts.sans(size: 11, color: AppColors.ink4)),
                 ] else
                   Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -1119,8 +1209,8 @@ class _OrderEntryScreenState extends State<OrderEntryScreen> {
                         _label(_isDerivative ? 'Qty (lots) · 1 lot = $_lotSize' : 'Quantity'),
                         _field(
                           _qtyController,
-                          decimal: _isFractional,
-                          formatters: _isFractional ? null : [FilteringTextInputFormatter.digitsOnly],
+                          decimal: !_isDerivative,
+                          formatters: _isDerivative ? [FilteringTextInputFormatter.digitsOnly] : null,
                           onStep: _stepQty,
                           stepLabel: 'Increase quantity',
                         ),
@@ -1136,23 +1226,39 @@ class _OrderEntryScreenState extends State<OrderEntryScreen> {
                       ]),
                     ),
                   ]),
-                if (_isStoploss) ...[
+                // Amount mode has no price column, so a limit needs its own field.
+                if (moneyMode && !_isMarket) ...[
+                  const SizedBox(height: 16),
+                  _label('Price'),
+                  _field(_priceController, hint: marketHint),
+                ],
+                if (_isStoploss && _canStopLoss) ...[
                   const SizedBox(height: 16),
                   _label('Stoploss trigger'),
                   _field(_triggerPriceController, hint: marketHint),
-                ],
-                if (!_isFractional) ...[
-                  const SizedBox(height: 16),
-                  Text('VALIDITY', style: AppText.sectionLabel),
                   const SizedBox(height: 6),
-                  _chipRow([_buildValidityOption('DAY'), _buildValidityOption('IOC'), _buildValidityOption('Minutes')]),
+                  Text(
+                    '${_isBuy ? 'Buys when the price rises to this' : 'Sells the shares you own when the price falls to this'}'
+                    '${_isMarket ? ', at the market price' : ', at your limit price or better'}. '
+                    'Checked about once a minute while the market is open.',
+                    style: AppFonts.sans(size: 11, color: AppColors.ink4),
+                  ),
+                ],
+                if (_canUseAmount && _isBuy && !widget.isExitOrder) ...[
+                  const SizedBox(height: 10),
+                  _quickAmounts(freeCash),
+                ],
+                const SizedBox(height: 16),
+                Text('An order that can\'t fill right away waits until it fills or you cancel it.',
+                    style: AppFonts.sans(size: 12, color: AppColors.ink3)),
+                if (!_isFractional) ...[
                   const SizedBox(height: 16),
                   _advanced(),
                 ],
               ],
             ),
           ),
-          _footer(walletBalance, color),
+          _footer(freeCash, color),
         ]),
       ),
     );
@@ -1186,21 +1292,8 @@ class _OrderEntryScreenState extends State<OrderEntryScreen> {
             Padding(
               padding: const EdgeInsets.fromLTRB(14, 0, 14, 14),
               child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-                Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                  Expanded(
-                    child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                      _label('Disclosed qty'),
-                      _field(_disclosedQtyController, decimal: false),
-                    ]),
-                  ),
-                  const SizedBox(width: 10),
-                  Expanded(
-                    child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                      _label('Minutes'),
-                      _field(_minutes, enabled: _validity == 'Minutes', hint: '1 minute', decimal: false),
-                    ]),
-                  ),
-                ]),
+                _label('Disclosed qty'),
+                _field(_disclosedQtyController, decimal: false),
                 const SizedBox(height: 8),
                 SwitchListTile(
                   contentPadding: EdgeInsets.zero,
@@ -1219,14 +1312,16 @@ class _OrderEntryScreenState extends State<OrderEntryScreen> {
 
   /// One-line "Required + charges · Avail." summary (tap for the full bill),
   /// then the expired notice, the top-up prompt, or the swipe to place.
-  Widget _footer(double walletBalance, Color color) {
+  /// [freeCash] is the wallet less what other waiting orders have set aside.
+  Widget _footer(double freeCash, Color color) {
     final chargesNative = _chargesPreview['total_charges'] ?? 0.0;
     final marginRequiredInr = Money.inrValueOf(_marginRequired, market: widget.quote.market);
     final chargesInr = Money.inrValueOf(chargesNative, market: widget.quote.market);
     final totalRequiredInr = marginRequiredInr + (_marginRequired > 0 ? chargesInr : 0.0);
-    final insufficient = totalRequiredInr > walletBalance && _quantityValue > 0 && !widget.isExitOrder;
+    // Half a paisa of slack: spending exactly everything is allowed.
+    final insufficient = totalRequiredInr > freeCash + 0.005 && _quantityValue > 0 && !widget.isExitOrder;
     final requiredLabel =
-        _inputByMoney && _isFractional ? 'Amount' : ((widget.instrumentType == 'OPTION' && _isBuy) ? 'Total' : 'Required');
+        _moneyMode ? 'Amount' : ((widget.instrumentType == 'OPTION' && _isBuy) ? 'Total' : 'Required');
     TextSpan mono(String t, {Color? c}) => TextSpan(text: t, style: AppFonts.mono(size: 12, color: c ?? AppColors.ink));
 
     return Container(
@@ -1252,7 +1347,7 @@ class _OrderEntryScreenState extends State<OrderEntryScreen> {
             ),
             Text.rich(TextSpan(style: AppFonts.sans(size: 12, color: AppColors.ink4), children: [
               const TextSpan(text: 'Avail. '),
-              mono(Money.wallet(walletBalance), c: insufficient ? AppColors.bear : AppColors.ink),
+              mono(Money.wallet(freeCash), c: insufficient ? AppColors.bear : AppColors.ink),
             ])),
             if (_quantityValue > 0)
               Icon(_showSummary ? Icons.expand_more_rounded : Icons.expand_less_rounded, size: 18, color: AppColors.ink4),
@@ -1290,8 +1385,13 @@ class _OrderEntryScreenState extends State<OrderEntryScreen> {
                 child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                   Text('Insufficient balance', style: AppFonts.sans(size: 13, weight: FontWeight.w700, color: AppColors.bear)),
                   const SizedBox(height: 2),
-                  Text('You need ${Money.wallet(totalRequiredInr - walletBalance)} more to place this order.',
+                  Text('You need ${Money.wallet(totalRequiredInr - freeCash)} more to place this order.',
                       style: AppFonts.mono(size: 11, color: AppColors.ink3)),
+                  if (_setAside > 0)
+                    Text('${Money.wallet(_setAside)} is set aside for orders that are still waiting.',
+                        style: AppFonts.sans(size: 11, color: AppColors.ink3)),
+                  if (!_moneyMode && _canUseAmount && _isBuy && freeCash >= 100)
+                    Text('Or tap an amount above to buy part of a share.', style: AppFonts.sans(size: 11, color: AppColors.ink3)),
                 ]),
               ),
               const SizedBox(width: 8),

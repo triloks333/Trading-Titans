@@ -474,7 +474,7 @@ class _StockDetailScreenState extends State<StockDetailScreen> {
         ]),
         const SizedBox(height: 10),
         Row(children: [
-          cell('Qty', h.quantity.abs().toStringAsFixed(MarketHours.isFractional(h.market) ? 4 : 0)),
+          cell('Qty', Money.quantity(h.quantity.abs(), market: h.market)),
           cell('Avg', Money.instrument(h.displayAvgPrice, market: h.market)),
           cell('P&L', '${h.pnl >= 0 ? '+' : '−'}${Money.wallet(h.pnl.abs(), decimals: 2)}', color: tone, end: true),
         ]),

@@ -2,6 +2,8 @@ import { serve } from "https://deno.land/std@0.177.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.39.7";
 import { COMMODITY_MARKET, US_MARKET, getUsdInrRate, getPkrInrRate, getEurInrRate, isCommodityOpen, isUsMarketOpen } from "../_shared/us_market.ts";
 import { isRestingLimit, resolveFillPrice } from "../_shared/fill_price.ts";
+import { chargesFor, quantityForAmount } from "../_shared/charges.ts";
+import { stopReached } from "../_shared/stop_order.ts";
 import { pickLotSize } from "../_shared/lot_size.ts";
 import { cryptoUnderlying } from "../_shared/crypto_symbol.ts";
 // Session window lives in _shared so the four functions that gate on it cannot
@@ -91,38 +93,6 @@ function daysToExpiry(e: string | null): number | null {
   return Number.isNaN(ms) ? null : ms / 86400000;
 }
 
-function computeCharges(cfg: Record<string, number>, itype: string, side: string, quantity: number, price: number) {
-  const g = (k: string, d: number) => (cfg && cfg[k] != null ? Number(cfg[k]) : d);
-  const totalValue = price * quantity;
-  let brokerage = 0, stampDuty = 0, stt = 0, exchange = 0;
-  if (itype === "EQUITY") {
-    brokerage = Math.min(totalValue * g("equity_brokerage_rate", 0.0005), g("equity_brokerage_max", 20));
-    if (side === "buy") stampDuty = totalValue * g("stamp_duty_delivery", 0.00015);
-    stt = totalValue * g("stt_delivery", 0.001);
-    exchange = totalValue * g("exchange_delivery", 0.0000322);
-  } else if (itype === "FUTURE") {
-    brokerage = g("fo_brokerage_flat", 20);
-    if (side === "buy") stampDuty = totalValue * g("stamp_duty_futures", 0.00002);
-    if (side === "sell") stt = totalValue * g("stt_futures_sell", 0.000125);
-    exchange = totalValue * g("exchange_futures", 0.000019);
-  } else if (itype === "OPTION") {
-    brokerage = g("fo_brokerage_flat", 20);
-    if (side === "buy") stampDuty = totalValue * g("stamp_duty_options", 0.00003);
-    if (side === "sell") stt = totalValue * g("stt_options_sell", 0.000625);
-    exchange = totalValue * g("exchange_options", 0.00053);
-  }
-  const clearing = totalValue * g("clearing_fee_rate", 0.000002);
-  const sebi = totalValue * g("sebi_regulatory_fee_rate", 0.000001);
-  const turnover = totalValue * g("turnover_tax_rate", 0.000001);
-  const dp = (itype === "EQUITY" && side === "sell") ? g("dp_charges_flat", 13.5) : 0;
-  const otherFee = g("other_broker_fee_flat", 0);
-  const gst = (brokerage + exchange + clearing + sebi + turnover + otherFee) * g("gst_rate", 0.18);
-  const taxCharges = stt + exchange + gst + clearing + sebi + turnover;
-  const totalCharges = brokerage + stampDuty + taxCharges + dp + otherFee;
-  const r = (n: number) => Math.round(n * 100) / 100;
-  return { brokerage: r(brokerage), stamp_duty: r(stampDuty), tax_charges: r(taxCharges), total_charges: r(totalCharges) };
-}
-
 // Resolve the contract lot size. Prefer the contract whose expiry matches the
 // ORDER's expiry (exact date, then year-month) because an underlying can have
 // multiple active expiries with DIFFERENT lot sizes (e.g. HDFCBANK Jun=550,
@@ -145,6 +115,7 @@ async function getLotSize(supabase: any, symbol: string, expiryDate?: string | n
 }
 
 serve(async (req) => {
+  let releaseLeases = async () => {};
   try {
     const url = new URL(req.url);
     const force = url.searchParams.get("force") === "1";
@@ -156,7 +127,8 @@ serve(async (req) => {
     const chargeConfigId = cfgRow.data?.id ?? null;
     const cfg = (cfgRow.data?.config ?? {}) as Record<string, number>;
 
-    let q = supabase.from("orders").select("*").eq("status", "pending");
+    // Oldest first, grouped by user so one user's lease covers all their orders.
+    let q = supabase.from("orders").select("*").eq("status", "pending").order("user_id").order("created_at");
     if (onlyUser) q = q.eq("user_id", onlyUser);
     const { data: pending, error } = await q;
     if (error) return json({ error: error.message }, 500);
@@ -219,6 +191,42 @@ serve(async (req) => {
       return null;
     };
 
+    // Every fill reads the wallet and writes back a new total, so only one run may
+    // work on a user at a time. The cron run skips a busy user until the next
+    // minute; a run started by place-order waits a few seconds for its turn.
+    const leaseToken = crypto.randomUUID();
+    releaseLeases = async () => {
+      if (commit) await supabase.rpc("release_order_leases", { p_token: leaseToken });
+    };
+    let leasedUser: string | null = null;
+    const holdUser = async (uid: string): Promise<boolean> => {
+      if (!commit) return true;
+      if (leasedUser !== null && leasedUser !== uid) await releaseLeases();
+      for (let attempt = 0; ; attempt++) {
+        const { data, error } = await supabase.rpc("acquire_order_lease", { p_user: uid, p_token: leaseToken, p_seconds: 60 });
+        if (error) throw new Error(`lease: ${error.message}`);
+        if (data === true) { leasedUser = uid; return true; }
+        leasedUser = null;
+        if (!onlyUser || attempt >= 9) return false;
+        await new Promise((done) => setTimeout(done, 500));
+      }
+    };
+
+    const notify = (uid: string, title: string, body: string, symbol: string, market: string) =>
+      supabase.from("notifications").insert({
+        user_id: uid, title, body, is_read: false, action_type: "order_pending", action_data: { symbol, market, view: "orders" },
+      });
+
+    // Not enough cash when the order came due. It keeps waiting; the user hears
+    // about it once rather than every minute.
+    const waitForCash = async (o: any) => {
+      if (!commit || o.waiting_reason === "insufficient_funds") return;
+      const u = await supabase.from("orders").update({ waiting_reason: "insufficient_funds" }).eq("id", o.id).eq("status", "pending").select("id");
+      if (u.data?.length) {
+        await notify(o.user_id, "Order waiting for cash", `Your ${String(o.side).toUpperCase()} order for ${o.symbol} is ready to fill, but your balance is too low. It will fill when you have enough cash, or you can change or cancel it.`, o.symbol, o.market);
+      }
+    };
+
     let executed = 0;
     const report: Record<string, unknown>[] = [];
 
@@ -226,7 +234,7 @@ serve(async (req) => {
       const market = (o.market || "stock").toLowerCase();
       const itype = o.instrument_type || "EQUITY";
       const side = o.side;
-      const quantity = Number(o.quantity);
+      let quantity = Number(o.quantity);
       if (!Number.isFinite(quantity) || quantity <= 0 || quantity > 10000000) {
         report.push({ id: o.id, skipped: "invalid_quantity", quantity });
         continue;
@@ -240,6 +248,11 @@ serve(async (req) => {
       const isExit = o.is_exit === true;
       const userId = o.user_id;
       const isDerivative = itype === "FUTURE" || itype === "OPTION";
+
+      if (isDerivative && o.expiry_date != null && !/^\d{4}-\d{2}-\d{2}/.test(String(o.expiry_date))) {
+        report.push({ id: o.id, skipped: "unsupported_expiry" });
+        continue;
+      }
 
       if (!(isMarketOpen(market) || force)) { report.push({ id: o.id, skipped: "market_closed" }); continue; }
 
@@ -302,6 +315,17 @@ serve(async (req) => {
       const refSpot = Number(o.execution_reference_price ?? 0);
       const refExec = refSpot > 0 ? priceFor(refSpot) : null;
 
+      // A stop-loss sleeps until its trigger is reached, then carries on below as
+      // a market (SL-M) or limit (SL) order. Same currency as the limit.
+      const trigger = Number(o.trigger_price ?? 0);
+      if (trigger > 0 && !o.triggered_at) {
+        if (!stopReached(side, trigger, execPrice)) { report.push({ id: o.id, skipped: "trigger_not_reached" }); continue; }
+        if (commit) {
+          const t = await supabase.from("orders").update({ triggered_at: new Date().toISOString() }).eq("id", o.id).eq("status", "pending").eq("trigger_price", o.trigger_price).select("id");
+          if (!t.data?.length) { report.push({ id: o.id, skipped: "changed" }); continue; }
+        }
+      }
+
       // The limit comparison happens in the order's own currency. For a US order
       // both the cached spot and the stored limit are USD, so this must run
       // BEFORE the conversion below.
@@ -340,10 +364,38 @@ serve(async (req) => {
       const nativeAvg = (px: number | null) =>
         isForeign ? { native_avg_price: px, native_currency: nativeCurrency } : {};
 
+      if (!(await holdUser(userId))) { report.push({ id: o.id, skipped: "busy" }); continue; }
+
+      // Holdings are read under the lease: an earlier order in this run may have
+      // changed them.
+      const heldRes = isDerivative
+        ? null
+        : await supabase.from("holdings").select("*").eq("user_id", userId).eq("symbol", o.symbol).eq("market", market).maybeSingle();
+      if (heldRes?.error) { report.push({ id: o.id, skipped: "holdings_unavailable" }); continue; }
+      if (isExit && !isDerivative) {
+        // An exit only ever closes what is held. If that has gone (a stop-loss
+        // left behind after selling), filling it would open a new position.
+        const heldQty = Number(heldRes?.data?.quantity ?? 0);
+        const closable = side === "sell" ? Math.max(0, heldQty) : Math.max(0, -heldQty);
+        if (closable <= 0) {
+          if (commit) {
+            const c = await supabase.from("orders").update({ status: "cancelled", waiting_reason: "nothing_to_exit" }).eq("id", o.id).eq("status", "pending").select("id");
+            if (c.data?.length) await notify(userId, "Order cancelled", `Your ${side.toUpperCase()} order for ${o.symbol} was cancelled because you no longer hold it.`, o.symbol, market);
+          }
+          report.push({ id: o.id, cancelled: "nothing_to_exit" });
+          continue;
+        }
+        quantity = Math.min(quantity, closable);
+      }
+      if (o.order_amount != null && side === "buy" && !isDerivative) {
+        quantity = quantityForAmount(cfg, market, Number(o.order_amount), execPrice);
+        if (quantity <= 0) { report.push({ id: o.id, skipped: "amount_too_small" }); continue; }
+      }
+
       const total = execPrice * quantity;
       const marginPct = isDerivative ? 0.15 : 1.0;
       const marginRequired = total * marginPct;
-      const charges = (market === "stock") ? computeCharges(cfg, itype, side, quantity, execPrice) : { brokerage: 0, stamp_duty: 0, tax_charges: 0, total_charges: 0 };
+      const charges = chargesFor(cfg, market, itype, side, quantity, execPrice);
       const totalCharges = charges.total_charges;
 
       const profRes = await supabase.from("profiles").select("wallet_balance, total_realized_pnl").eq("id", userId).maybeSingle();
@@ -383,7 +435,7 @@ serve(async (req) => {
             else if (itype === "OPTION" && newNetQty < 0) { marginBlocked = newAvg * Math.abs(newNetQty) * lotSize * 0.15; const delta = marginBlocked - oldMargin; const prem = execPrice * quantity; if (prem >= delta) walletCredit = prem - delta; else walletDebit = delta - prem; }
             else { marginBlocked = newAvg * Math.abs(newNetQty) * lotSize * 0.15; walletDebit = marginBlocked - oldMargin; }
             const requiredCapital = (itype === "OPTION" && newNetQty > 0) ? execPrice * quantity : execPrice * tradeQtyLots * lotSize * 0.15;
-            if (walletBalance < requiredCapital + totalCharges) { report.push({ id: o.id, skipped: "insufficient_funds" }); continue; }
+            if (walletBalance < requiredCapital + totalCharges) { await waitForCash(o); report.push({ id: o.id, skipped: "insufficient_funds" }); continue; }
           } else {
             newAvg = existingAvg;
             const closedQtyLots = Math.abs(tradeQtyLots) > Math.abs(existingQty) ? Math.abs(existingQty) : Math.abs(tradeQtyLots);
@@ -414,7 +466,7 @@ serve(async (req) => {
 
           let finalDebit = walletDebit, finalCredit = walletCredit;
           if (totalCharges > 0) { if (walletCredit >= totalCharges) finalCredit = walletCredit - totalCharges; else { finalCredit = 0; finalDebit = walletDebit + (totalCharges - walletCredit); } }
-          if (finalDebit > finalCredit && walletBalance + finalCredit - finalDebit < 0) { report.push({ id: o.id, skipped: "insufficient_net" }); continue; }
+          if (finalDebit > finalCredit && walletBalance + finalCredit - finalDebit < 0) { await waitForCash(o); report.push({ id: o.id, skipped: "insufficient_net" }); continue; }
 
           const positionData = { symbol: o.symbol, instrument_type: itype, option_type: o.option_type ?? "", strike_price: o.strike_price ?? 0, expiry_date: o.expiry_date ?? "", lot_size: lotSize, net_qty: newNetQty, avg_entry_price: newAvg };
           // `limit_price` is carried across explicitly: this path DELETES the
@@ -431,11 +483,10 @@ serve(async (req) => {
           continue;
         }
 
-        const exRes = await supabase.from("holdings").select("*").eq("user_id", userId).eq("symbol", o.symbol).eq("market", market).maybeSingle();
-        const ex = exRes.data;
+        const ex = heldRes!.data;
         if (side === "buy") {
           if (!ex) {
-            if (walletBalance < total + totalCharges) { report.push({ id: o.id, skipped: "insufficient_funds" }); continue; }
+            if (walletBalance < total + totalCharges) { await waitForCash(o); report.push({ id: o.id, skipped: "insufficient_funds" }); continue; }
             if (!commit) { report.push({ id: o.id, wouldExecute: true, kind: "EQ_BUY_NEW" }); executed++; continue; }
             if (!(await claim())) { report.push({ id: o.id, skipped: "claim_lost" }); continue; }
             await supabase.from("profiles").update({ wallet_balance: walletBalance - total - totalCharges }).eq("id", userId);
@@ -461,7 +512,7 @@ serve(async (req) => {
                 if (upBal >= remTotal + totalCharges) { await supabase.from("profiles").update({ wallet_balance: upBal - remTotal }).eq("id", userId); await supabase.from("holdings").insert({ user_id: userId, symbol: o.symbol, market, quantity: remainingBuyQty, avg_price: execPrice, name, instrument_type: itype, strike_price: o.strike_price, option_type: o.option_type, expiry_date: o.expiry_date, ...nativeAvg(nativePrice) }); }
               }
             } else {
-              if (walletBalance < total + totalCharges) { report.push({ id: o.id, skipped: "insufficient_funds" }); continue; }
+              if (walletBalance < total + totalCharges) { await waitForCash(o); report.push({ id: o.id, skipped: "insufficient_funds" }); continue; }
               if (!commit) { report.push({ id: o.id, wouldExecute: true, kind: "EQ_ADD_LONG" }); executed++; continue; }
               if (!(await claim())) { report.push({ id: o.id, skipped: "claim_lost" }); continue; }
               await supabase.from("profiles").update({ wallet_balance: walletBalance - total - totalCharges }).eq("id", userId);
@@ -472,7 +523,7 @@ serve(async (req) => {
           }
         } else {
           if (!ex) {
-            if (walletBalance < marginRequired + totalCharges) { report.push({ id: o.id, skipped: "insufficient_funds" }); continue; }
+            if (walletBalance < marginRequired + totalCharges) { await waitForCash(o); report.push({ id: o.id, skipped: "insufficient_funds" }); continue; }
             if (!commit) { report.push({ id: o.id, wouldExecute: true, kind: "EQ_SHORT_NEW" }); executed++; continue; }
             if (!(await claim())) { report.push({ id: o.id, skipped: "claim_lost" }); continue; }
             await supabase.from("profiles").update({ wallet_balance: walletBalance - marginRequired - totalCharges }).eq("id", userId);
@@ -497,7 +548,7 @@ serve(async (req) => {
                 if (upBal >= remTotal) { await supabase.from("profiles").update({ wallet_balance: upBal - remTotal }).eq("id", userId); await supabase.from("holdings").insert({ user_id: userId, symbol: o.symbol, market, quantity: -remainingSellQty, avg_price: execPrice, name, instrument_type: itype, strike_price: o.strike_price, option_type: o.option_type, expiry_date: o.expiry_date, ...nativeAvg(nativePrice) }); }
               }
             } else {
-              if (walletBalance < marginRequired + totalCharges) { report.push({ id: o.id, skipped: "insufficient_funds" }); continue; }
+              if (walletBalance < marginRequired + totalCharges) { await waitForCash(o); report.push({ id: o.id, skipped: "insufficient_funds" }); continue; }
               if (!commit) { report.push({ id: o.id, wouldExecute: true, kind: "EQ_ADD_SHORT" }); executed++; continue; }
               if (!(await claim())) { report.push({ id: o.id, skipped: "claim_lost" }); continue; }
               await supabase.from("profiles").update({ wallet_balance: walletBalance - marginRequired - totalCharges }).eq("id", userId);
@@ -509,7 +560,7 @@ serve(async (req) => {
         }
 
         if (commit) {
-          await supabase.from("orders").update({ status: "executed", price: execPrice, total, realized_pnl: realizedPnl, executed_at: new Date().toISOString(), charge_config_id: chargeConfigId, brokerage: charges.brokerage, stamp_duty: charges.stamp_duty, tax_charges: charges.tax_charges, total_charges: totalCharges, ...nativeCols }).eq("id", o.id);
+          await supabase.from("orders").update({ status: "executed", quantity, waiting_reason: null, price: execPrice, total, realized_pnl: realizedPnl, executed_at: new Date().toISOString(), charge_config_id: chargeConfigId, brokerage: charges.brokerage, stamp_duty: charges.stamp_duty, tax_charges: charges.tax_charges, total_charges: totalCharges, ...nativeCols }).eq("id", o.id);
           // `priceSource` and `restingFill` make the two things that silently went
           // wrong before visible without a redeploy: which feed priced the fill
           // (Yahoo NSE quotes are delayed; the Fyers websocket is not), and
@@ -525,5 +576,7 @@ serve(async (req) => {
     return json({ dryRun: !commit, pending: pending.length, executed, report });
   } catch (e) {
     return json({ error: e instanceof Error ? e.message : String(e) }, 500);
+  } finally {
+    try { await releaseLeases(); } catch (_) { /* expires by itself in a minute */ }
   }
 });
