@@ -28,6 +28,8 @@ Also in this version: items 1 to 9 of the 22 Dec list. Orders wait until they fi
 
 The update popup is gone: Home shows an optional Update button that downloads through Google Play and restarts the app, then a What's New screen opens once.
 
+Notification sounds: ten original sounds, built by `scripts/sounds/make_notification_sounds.py` into `res/raw`. The server half (migration `20261222120000_push_token_channel_set.sql`, then the `push-notification` function) must be live before this build goes out: until then chat alerts on a new install have no channel of their own.
+
 ### Play Store "What's new" (paste this)
 
 ```
@@ -35,11 +37,11 @@ The update popup is gone: Home shows an optional Update button that downloads th
 • Orders now wait until they fill or you cancel them, US shares too
 • Stop-loss orders now watch the price for you
 • Option profits now show correctly
-• If a payment gets cut off, the app picks it up again
-• Reply in Titans Room, and get alerts only when someone mentions or replies to you
+• Payments that get cut off are picked up again
+• Reply in Titans Room, with alerts only when it's about you
 • Fixed a crash when trading an option or future you hold
+• Every alert now has its own sound
 • Guests can add an email from Home to join the Titans Cup
-• Small fixes and improvements
 ```
 
 ---

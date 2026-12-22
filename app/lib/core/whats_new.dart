@@ -42,6 +42,7 @@ const whatsNewReleases = <WhatsNewRelease>[
       'Stop-loss orders now watch the price for you',
       'Orders, including US shares, wait until they fill or you cancel',
       'Reply and tag people in Titans Room, with alerts only when it\'s about you',
+      'Every alert has its own sound, so you know what happened without looking',
     ],
     fixed: [
       'Option profits now show correctly',
