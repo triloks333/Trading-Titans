@@ -5,9 +5,8 @@
 -- (chat_push_everyone_only), but that also stopped personal @mentions, and the
 -- room had no replies. This adds both.
 --
--- NOT YET APPLIED to production. Apply it BEFORE releasing an app build that
--- reads the new chat_feed columns, or that build cannot load the room.
--- Safe for older builds: every column is added, none is changed.
+-- Applied to production on 22 Dec 2026 on Manav's yes (version 20261222034122).
+-- Safe for older app builds: every column is added, none is changed.
 
 -- 1. Replies ------------------------------------------------------------------
 alter table public.chat_messages
