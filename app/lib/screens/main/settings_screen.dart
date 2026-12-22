@@ -21,6 +21,8 @@ import '../../services/theme_service.dart';
 import '../../services/tour_service.dart';
 import '../../widgets/auth_kit.dart';
 import '../../widgets/legal_sheet.dart';
+import '../../widgets/profile_photo_sheet.dart';
+import '../../widgets/titan_avatar.dart';
 import 'chat_screen.dart';
 import 'convert_account_screen.dart';
 import 'glossary_screen.dart';
@@ -313,6 +315,11 @@ class _SettingsScreenState extends State<SettingsScreen> {
               ]),
               _caption('Account'),
               _group([
+                if (auth.user != null)
+                  _item(Icons.photo_camera_outlined, 'Profile photo',
+                      sub: 'Shown on leaderboards and in chat',
+                      trailing: TitanAvatar(userId: auth.user!.id, name: auth.user!.name, size: 32),
+                      onTap: () => showProfilePhotoSheet(context)),
                 _item(Icons.mail_outline_rounded, 'Email',
                     sub: auth.isGuest ? 'Guest account' : email,
                     chevron: false,

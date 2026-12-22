@@ -17,6 +17,7 @@ import 'orders_screen.dart';
 import 'coach_report_screen.dart';
 import 'following_screen.dart';
 import 'refer_earn_screen.dart';
+import 'user_profile_screen.dart';
 import '../../widgets/request_feature_sheet.dart';
 
 /// Decodes a notification's `action_data`.
@@ -48,7 +49,7 @@ Map<String, dynamic>? parseActionData(Object? raw) {
 const Set<String> kNotificationCtaRoutes = {
   'plans', 'topup', 'subscribe', 'wallet', 'league', 'leaderboard', 'compete',
   'feature', 'wishlist', 'portfolio', 'orders', 'referral',
-  'trade', 'notifications', 'chat', 'blog', 'coach', 'following',
+  'trade', 'notifications', 'chat', 'blog', 'coach', 'following', 'member',
 };
 
 /// `cta_route` without case, padding or a leading slash: the chat trigger and the
@@ -609,6 +610,12 @@ Future<void> openNotificationCta(
       await Navigator.of(context).push(
         MaterialPageRoute(builder: (_) => const FollowingScreen()),
       );
+      return;
+    case 'member':
+      // A person's profile, such as one that was reported to an admin.
+      final id = data?['member_id'] as String?;
+      if (id == null || id.isEmpty) break;
+      await openUserProfile(context, id);
       return;
     case 'referral':
       await Navigator.of(context).push(

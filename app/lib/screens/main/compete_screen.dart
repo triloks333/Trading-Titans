@@ -10,22 +10,15 @@ import '../../services/theme_service.dart';
 import '../../widgets/auth_kit.dart';
 import '../../widgets/error_state.dart';
 import '../../widgets/skeleton.dart';
+import '../../widgets/titan_avatar.dart';
 import 'challenges_screen.dart';
 import 'following_screen.dart';
 import '../../services/plan_service.dart';
-import '../../widgets/trader_sheet.dart';
 import '../../widgets/upgrade_sheet.dart';
 import 'contest_screen.dart';
+import 'user_profile_screen.dart';
 import '../../services/contest_service.dart';
 import '../../services/action_reaction_engine.dart';
-
-/// The letter in a row's avatar. Names are user input, so blank, whitespace-only
-/// and multi-code-unit names must not throw (that would blank the whole tab).
-String avatarInitial(String? name) {
-  final trimmed = (name ?? '').trim();
-  if (trimmed.isEmpty) return '?';
-  return trimmed.characters.first.toUpperCase();
-}
 
 /// How a user's own standing is described, given their zero-based rank.
 String standingLabel(int index) {
@@ -296,18 +289,6 @@ onTap: () {
 
   Color _tone(Map<String, dynamic> r) => ((r['pnl_pct'] as num?) ?? 0) >= 0 ? AppColors.bull : AppColors.bear;
 
-  Widget _avatar(String? name, {double size = 36, Color? border, Color? fill, Color? fg, String? text}) => Container(
-        width: size,
-        height: size,
-        alignment: Alignment.center,
-        decoration: BoxDecoration(
-          color: fill ?? AppColors.cream,
-          shape: BoxShape.circle,
-          border: border == null ? null : Border.all(color: border, width: 2),
-        ),
-        child: Text(text ?? avatarInitial(name), style: AppFonts.sans(size: size > 40 ? 15 : 13, weight: FontWeight.w600, color: fg ?? AppColors.ink3)),
-      );
-
   Widget _podium(List<Map<String, dynamic>> top) {
     Widget slot(int place) {
       final r = top.length >= place ? top[place - 1] : null;
@@ -317,10 +298,10 @@ onTap: () {
       final color = first ? AppColors.titanGold : place == 2 ? silver : bronze;
       return Expanded(
         child: GestureDetector(
-          onTap: r == null || r['is_me'] == true || r['user_id'] == null ? null : () => showTraderSheet(context, r['user_id'] as String),
+          onTap: r?['user_id'] == null ? null : () => openUserProfile(context, r!['user_id'] as String),
           child: Column(mainAxisSize: MainAxisSize.min, children: [
           if (first) Icon(Icons.emoji_events_rounded, color: AppColors.titanGold, size: 20),
-          _avatar(r?['name'] as String?, size: first ? 48 : 36, border: first ? AppColors.titanGold : null),
+          TitanAvatar(userId: r?['user_id'] as String?, name: r?['name'] as String?, size: first ? 56 : 44, ring: first ? AppColors.titanGold : null),
           const SizedBox(height: 6),
           Text(r == null ? '—' : (r['name'] as String? ?? '').trim().isEmpty ? 'Titan' : r['name'] as String,
               maxLines: 1, overflow: TextOverflow.ellipsis, textAlign: TextAlign.center,
@@ -389,14 +370,14 @@ onTap: () {
             child: Text.rich(TextSpan(style: AppFonts.sans(size: 13, color: AppColors.ink), children: [
               const TextSpan(text: 'Pro and Titan members only. Top 3 win demo cash and a champion badge: '),
               TextSpan(text: '₹25,000 · ₹15,000 · ₹10,000', style: AppFonts.mono(size: 13, weight: FontWeight.w600, color: AppColors.ink)),
-              const TextSpan(text: '. Paid Monday. Tap anyone to follow them.'),
+              const TextSpan(text: '. Paid Monday. Tap anyone to see their profile.'),
             ])),
           ),
         ]),
       );
 
   Widget _row(Map<String, dynamic> r) => InkWell(
-        onTap: r['is_me'] == true || r['user_id'] == null ? null : () => showTraderSheet(context, r['user_id'] as String),
+        onTap: r['user_id'] == null ? null : () => openUserProfile(context, r['user_id'] as String),
         child: _rowBody(r),
       );
 
@@ -409,7 +390,7 @@ onTap: () {
         child: Row(children: [
           SizedBox(width: 24, child: Text('${r['rank']}', textAlign: TextAlign.right, style: AppFonts.mono(size: 13, color: AppColors.ink4))),
           const SizedBox(width: 12),
-          _avatar(r['name'] as String?),
+          TitanAvatar(userId: r['user_id'] as String?, name: r['name'] as String?),
           const SizedBox(width: 12),
           Expanded(
             child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -458,7 +439,7 @@ onTap: () {
                 textAlign: TextAlign.right, style: AppFonts.mono(size: 13, weight: FontWeight.w700, color: AppColors.goldMid)),
           ),
           const SizedBox(width: 12),
-          _avatar(null, text: 'You', fill: AppColors.imperialGold, fg: Colors.white),
+          TitanAvatar(userId: me?['user_id'] as String?, name: me?['name'] as String? ?? 'You', fill: AppColors.imperialGold, textColor: Colors.white),
           const SizedBox(width: 12),
           Expanded(
             child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [

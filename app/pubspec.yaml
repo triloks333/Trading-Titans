@@ -49,6 +49,7 @@ dependencies:
   url_launcher: ^6.3.2
   webview_flutter: ^4.10.0
   image_picker: ^1.2.2
+  image: ^4.8.0
   flutter_svg: ^2.0.10
   package_info_plus: ^10.1.0
   sign_in_with_apple: ^6.1.4
