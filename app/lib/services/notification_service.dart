@@ -154,7 +154,8 @@ class NotificationService {
           final replyText = response.input;
           if (replyText != null && replyText.trim().isNotEmpty) {
             try {
-              await ChatService.instance.sendText(replyText.trim());
+              await ChatService.instance.sendText(replyText.trim(),
+                  replyToId: chatMessageIdFrom(response.payload));
             } catch (e) {
               debugPrint('Direct reply error: $e');
             }
@@ -391,6 +392,19 @@ class NotificationService {
 
     } catch (e) {
       debugPrint('Error setting up Notification Service: $e');
+    }
+  }
+
+  /// The chat message a push is about, so the tray's Reply button answers it.
+  @visibleForTesting
+  static String? chatMessageIdFrom(String? payload) {
+    if (payload == null || payload.isEmpty) return null;
+    try {
+      final data = jsonDecode(payload);
+      final id = data is Map ? data['message_id'] : null;
+      return id is String && id.isNotEmpty ? id : null;
+    } catch (_) {
+      return null;
     }
   }
 
