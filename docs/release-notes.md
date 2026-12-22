@@ -14,7 +14,7 @@ add the new version at the top of `app/lib/core/whats_new.dart` (headline, summa
 Improved, Fixed, release date, and a 16:9 picture in `app/assets/whats_new/` if
 there is one). A test fails when the pubspec version has no entry.
 
-An entry can also have a `clip`: 6 to 8 silent seconds of the new feature that repeat
+Every version after 2.1.5 also needs a `clip` (Manav, 22 Dec): 6 to 8 silent seconds of the new feature that repeat
 over the picture. It is an animated WebP, which Flutter plays by itself, so it needs no
 video package, has no sound and cannot interrupt music. Copy
 `scripts/whats_new/friends_chat.html`, draw the new feature, and run
