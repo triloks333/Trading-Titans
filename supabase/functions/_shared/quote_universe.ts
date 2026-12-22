@@ -93,7 +93,7 @@ export async function buildUniverse(supabase: any): Promise<UniverseEntry[]> {
   };
   const priority = new Set<string>();
   const hotSince = new Date(Date.now() - HOT_SYMBOL_WINDOW_MS).toISOString();
-  const [watch, holds, fo, alerts, pend, hot] = await Promise.all([
+  const [watch, holds, fo, alerts, pend, hot, cup] = await Promise.all([
     supabase.from("watchlist").select("symbol, market"),
     supabase.from("holdings").select("symbol, market"),
     supabase.from("fo_positions").select("symbol").eq("is_settled", false),
@@ -101,6 +101,11 @@ export async function buildUniverse(supabase: any): Promise<UniverseEntry[]> {
     supabase.from("orders").select("symbol, market").eq("status", "pending"),
     supabase.from("hot_symbols").select("symbol, market")
       .gte("seen_at", hotSince).order("seen_at", { ascending: false }).limit(HOT_SYMBOL_LIMIT),
+    // Titans Cup holdings: the leaderboard values them from quotes_cache, so a
+    // symbol nobody holds elsewhere would freeze at the price it was bought at.
+    supabase.from("contest_positions")
+      .select("symbol, market, contest_entries!inner(contests!inner(status))")
+      .eq("contest_entries.contests.status", "open"),
   ]);
   for (const r of (watch.data ?? [])) add(r.symbol, r.market);
   for (const r of (holds.data ?? [])) add(r.symbol, r.market);
@@ -110,6 +115,11 @@ export async function buildUniverse(supabase: any): Promise<UniverseEntry[]> {
   // `hot_symbols` may not exist yet on a database that has not run the
   // migration; its error is ignored and the universe is built without it.
   for (const r of (hot.data ?? [])) add(r.symbol, r.market);
+  for (const r of (cup.data ?? [])) {
+    // Stored under the exact quotes_cache key already. add() would shorten
+    // BAJAJ-AUTO to BAJAJ, and the Cup's row would never move.
+    universe.set(`${r.symbol}\u001f${r.market}`, { symbol: r.symbol, market: r.market });
+  }
   add("NIFTY", "stock");
   add("BANKNIFTY", "stock");
   add("SENSEX", "stock");
