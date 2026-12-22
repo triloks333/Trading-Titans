@@ -20,6 +20,23 @@ matters for people on 2.1.2 and older, whose installed app shows the blocking po
 
 ---
 
+## 2.1.4 (versionCode 74)
+
+Built on 2.1.3 (73). Option prices and F&O positions (PR #57): estimates start from the last NSE close of each strike instead of one flat volatility, so they no longer stick at ₹0.05; Portfolio shows the full contract, lots and average price; the option chart draws the option. SENSEX options keep the old estimate. The price change only shows once the server side of #57 is live and `option_vols_enabled` is on, so check both before publishing. Titans Cup (PR #56): full market list, US stocks from the contest starting Mon 28 Dec, live My trades, everyone on the leaderboard; its server side has been live since 22 Dec. Optional update: leave the popup unarmed and the minimum version at 2.0.9.
+
+### Play Store "What's new" (paste this)
+
+```
+• Titans Cup: browse every NSE share and coin in one list, with US stocks from 28 December
+• Titans Cup: your trades update live, with Buy and Sell on every holding
+• Titans Cup: the leaderboard shows everyone who joined
+• NSE option prices no longer get stuck at ₹0.05
+• Portfolio shows the full option name, your lots and your average price
+• The option chart now shows the option itself, not the share
+```
+
+---
+
 ## 2.1.3 (versionCode 73)
 
 Built on 2.1.2 (72). Fix: the order screen no longer crashes when you trade an option or future you already hold (commit f3b2cec, health thread). Day 6 of the 100-ideas plan: empty screens get one action (idea 7: Watchlist "Find stocks", Notifications "Explore markets", What-If search "Clear search"), and a Home card asks guests to add an email, with the Titans Cup as the reason (idea 9). Minimum version stays 2.0.9.
