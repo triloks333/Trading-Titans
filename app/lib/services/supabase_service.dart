@@ -10,6 +10,7 @@ import '../models/quote.dart';
 import '../models/position_model.dart';
 import '../models/price_alert.dart';
 import '../models/challenge.dart';
+import '../core/fo_symbol.dart';
 import '../core/market_hours.dart';
 import '../core/option_pricing.dart';
 import '../core/app_constants.dart';
@@ -543,13 +544,7 @@ class SupabaseService {
       final blockedMargin = (row['margin_blocked'] as num?)?.toDouble() ?? 0.0;
 
       // Get the underlying spot price for settlement
-      String underlyingSymbol = symbol;
-      if (symbol.contains('-')) {
-        underlyingSymbol = symbol.split('-')[0];
-      } else if (symbol.contains(' ')) {
-        // Future symbols like "RELIANCE JUN FUT"
-        underlyingSymbol = symbol.split(' ')[0];
-      }
+      final underlyingSymbol = foUnderlying(symbol);
 
       double spotPrice = avgPrice; // fallback
       try {
@@ -741,33 +736,24 @@ class SupabaseService {
     }
   }
 
-  double _normalCDF(double x) {
-    final t = 1 / (1 + 0.2316419 * x.abs());
-    final d = 0.3989422804 * math.exp(-x * x / 2);
-    final p = d * t * (0.31938153 + t * (-0.356563782 + t * (1.781477937 + t * (-1.821255978 + t * 1.330274429))));
-    return x >= 0 ? 1 - p : p;
-  }
-
-  double _blackScholes(String optionType, double spot, double strike, double T) {
-    if (T <= 0) {
-      if (optionType == 'CE') {
-        return math.max(0.0, spot - strike);
-      } else {
-        return math.max(0.0, strike - spot);
-      }
-    }
-    const r = 0.065;
-    const sigma = 0.25;
-    final d1 = (math.log(spot / strike) + (r + 0.5 * sigma * sigma) * T) / (sigma * math.sqrt(T));
-    final d2 = d1 - sigma * math.sqrt(T);
-    
-    double price = 0.0;
-    if (optionType == 'CE') {
-      price = spot * _normalCDF(d1) - strike * math.exp(-r * T) * _normalCDF(d2);
-    } else {
-      price = strike * math.exp(-r * T) * _normalCDF(-d2) - spot * _normalCDF(-d1);
-    }
-    return math.max(0.05, (price * 100).round() / 100.0);
+  /// The user's newest filled order on one side of [symbol], or null if there is
+  /// none. Throws when it can't be read, so a caller never mistakes a failed
+  /// read for "no such trade".
+  Future<Order?> latestFill({required String symbol, required String market, required String side}) async {
+    final user = currentUser;
+    if (user == null) return null;
+    final row = await client
+        .from('orders')
+        .select()
+        .eq('user_id', user.id)
+        .eq('symbol', symbol)
+        .eq('market', market)
+        .eq('side', side)
+        .eq('status', 'executed')
+        .order('executed_at', ascending: false)
+        .limit(1)
+        .maybeSingle();
+    return row == null ? null : Order.fromJson(row);
   }
 
   /// Whether the signed-in user has ever placed an order. One indexed row read,
@@ -910,18 +896,8 @@ class SupabaseService {
       final activeRow = activeHoldingsMap[key];
       final instType = activeRow?['instrument_type'] as String? ?? 'EQUITY';
 
-      if (instType == 'OPTION' && symbol.contains('-')) {
-        final underlying = symbol.split('-')[0]; // e.g. RELIANCE
-        final underlyingKey = '$underlying\x1F$market';
-        underlyingKeyMap[key] = underlyingKey;
-        underlyingKeys.add(underlyingKey);
-      } else if (instType == 'FUTURE') {
-        // Extract underlying from future symbol: "RELIANCE JUN FUT" -> "RELIANCE"
-        String underlying = symbol;
-        if (symbol.contains(' ')) {
-          underlying = symbol.split(' ')[0];
-        }
-        final underlyingKey = '$underlying\x1F$market';
+      if (instType == 'OPTION' || instType == 'FUTURE') {
+        final underlyingKey = '${foUnderlying(symbol)}\x1F$market';
         underlyingKeyMap[key] = underlyingKey;
         underlyingKeys.add(underlyingKey);
       }
@@ -931,11 +907,8 @@ class SupabaseService {
     final keysToFetch = <String>{...allKeysList, ...underlyingKeys}
         .where((k) {
           // Skip fetching derivative symbols directly — they won't resolve
-          final sym = k.split('\x1F')[0];
-          final row = activeHoldingsMap[k];
-          final instType = row?['instrument_type'] as String? ?? 'EQUITY';
-          if (instType == 'OPTION' && sym.contains('-')) return false;
-          if (instType == 'FUTURE') return false;
+          final instType = activeHoldingsMap[k]?['instrument_type'] as String? ?? 'EQUITY';
+          if (instType == 'OPTION' || instType == 'FUTURE') return false;
           return true;
         })
         .toList();
@@ -985,8 +958,6 @@ class SupabaseService {
         final normUnderlyingKey = '${MarketService.normalizeSymbol(uparts[0], uparts[1])}\x1F${uparts[1]}';
         final underlyingQuote = quotesMap[underlyingKey] ?? quotesMap[normUnderlyingKey];
         
-        final spotPrice = underlyingQuote?.price ?? 0.0;
-        final spotPrevClose = underlyingQuote?.previousClose ?? spotPrice;
         final strikePrice = (activeRow?['strike_price'] as num?)?.toDouble() ?? 0.0;
         final optType = activeRow?['option_type'] as String? ?? 'CE';
         final expiryStr = activeRow?['expiry_date'] as String?;
@@ -1000,11 +971,16 @@ class SupabaseService {
           market: market,
           fallback: 0.0,
         );
-        final T = math.max(0.0001, daysLeft) / 365.0;
-        currentPrice = _blackScholes(optType, spotPrice, strikePrice, T);
-
-        final tYesterday = (math.max(0.0, daysLeft) + 1.0) / 365.0;
-        previousClose = _blackScholes(optType, spotPrevClose, strikePrice, tYesterday);
+        double mark(double? spot, double days) => OptionPricing.positionMark(
+              instrumentType: 'OPTION',
+              optionType: optType,
+              strike: strikePrice,
+              spot: spot,
+              daysToExpiry: days,
+              entryPrice: avgPrice,
+            );
+        currentPrice = mark(underlyingQuote?.price, daysLeft);
+        previousClose = mark(underlyingQuote?.previousClose, math.max(0.0, daysLeft) + 1.0);
 
         // If created today, override previousClose with avgPrice
         final createdAtStr = activeRow?['created_at'] as String?;
@@ -2998,12 +2974,7 @@ class SupabaseService {
       final sym = row['symbol'] as String? ?? '';
       final mkt = row['market'] as String? ?? 'stock';
       final itype = row['instrument_type'] as String? ?? 'EQUITY';
-      String u = sym;
-      if (itype == 'OPTION' && sym.contains('-')) {
-        u = sym.split('-')[0];
-      } else if (itype == 'FUTURE' && sym.contains(' ')) {
-        u = sym.split(' ')[0];
-      }
+      final u = itype == 'EQUITY' ? sym : foUnderlying(sym);
       underlyingsToWarm.add('$u\x1F$mkt');
     }
     await Future.wait(underlyingsToWarm.map((k) {
@@ -3062,11 +3033,7 @@ class SupabaseService {
         String name = symbol;
 
         final bool isDerivative = instrumentType == 'FUTURE' || instrumentType == 'OPTION';
-        final underlyingSymbol = (instrumentType == 'OPTION' && symbol.contains('-'))
-            ? symbol.split('-')[0]
-            : (instrumentType == 'FUTURE' && symbol.contains(' '))
-                ? symbol.split(' ')[0]
-                : symbol;
+        final underlyingSymbol = isDerivative ? foUnderlying(symbol) : symbol;
 
         final quote = await MarketService.quote(underlyingSymbol, market);
         if (quote == null) continue;
