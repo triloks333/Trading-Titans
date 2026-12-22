@@ -33,11 +33,14 @@ Map<String, dynamic> _contest() => {
     };
 
 class FakeContestApi implements ContestApi {
-  FakeContestApi({this.joined = false, this.canJoin = true, this.blocked, this.orderError, this.lastWeek});
+  FakeContestApi({this.joined = false, this.canJoin = true, this.blocked, this.orderError, this.lastWeek, this.prizeNow, this.lastPrize});
   bool joined;
 
   /// Last week's ranked rows; null means there was no finished contest.
   final List<Map<String, dynamic>>? lastWeek;
+  /// Null means a week without the winner's prize (an older server).
+  final num? prizeNow;
+  final num? lastPrize;
   final bool canJoin;
   final String? blocked;
   final String? orderError;
@@ -45,14 +48,14 @@ class FakeContestApi implements ContestApi {
 
   @override
   Future<Map<String, dynamic>> current() async => {
-        'contest': _contest(),
+        'contest': {..._contest(), if (prizeNow != null) 'winner_prize': true, if (prizeNow != null) 'prize_now': prizeNow},
         'entrants': 42,
         'can_join': !joined && canJoin,
         'join_blocked_reason': joined ? null : blocked,
         'entry': joined
             ? {'id': 'e1', 'cash': 900000, 'equity': 1019400, 'return_pct': 1.94, 'trades': 4, 'rank': 1, 'ranked_count': 3, 'qualified': true, 'disqualified': false}
             : null,
-        'last_finished': lastWeek == null ? null : {'id': 'c0', 'slug': '2026-W50', 'title': 'Titans Cup · Week 50'},
+        'last_finished': lastWeek == null ? null : {'id': 'c0', 'slug': '2026-W50', 'title': 'Titans Cup · Week 50', 'prize': lastPrize},
       };
 
   @override
@@ -543,6 +546,45 @@ void main() {
       expect(find.text('Ravi'), findsNothing);
       // Podium order, whatever order the server sent.
       expect(tester.getTopLeft(find.text('Kabir')).dy, lessThan(tester.getTopLeft(find.text('Meera')).dy));
+    });
+
+    testWidgets("the winner's prize shows in the header, the rules and last week's result", (tester) async {
+      tall(tester);
+      await tester.pumpWidget(_app(ContestScreen(
+        api: FakeContestApi(joined: true, prizeNow: 19400, lastPrize: 54200, lastWeek: [
+          {'rank': 1, 'name': 'Kabir', 'return_pct': 5.42, 'is_me': false},
+          {'rank': 2, 'name': 'Meera', 'return_pct': 3.1, 'is_me': false},
+        ]),
+      )));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('contest_prize')), findsOneWidget);
+      expect(find.text('Worth ₹19,400 right now'), findsOneWidget);
+      expect(find.text('Won ₹54,200 for their wallet'), findsOneWidget);
+
+      await tester.tap(find.text('Rules'));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('No profit, no prize'), findsOneWidget);
+      expect(find.textContaining('badges and XP only'), findsNothing);
+    });
+
+    testWidgets('no amount while the leader has no profit', (tester) async {
+      await tester.pumpWidget(_app(ContestScreen(api: FakeContestApi(prizeNow: 0))));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('contest_prize')), findsOneWidget);
+      expect(find.byKey(const Key('contest_prize_now')), findsNothing);
+    });
+
+    testWidgets('a week without the prize does not mention one', (tester) async {
+      tall(tester);
+      await tester.pumpWidget(_app(ContestScreen(api: FakeContestApi(lastWeek: [
+        {'rank': 1, 'name': 'Kabir', 'return_pct': 5.42, 'is_me': false},
+      ]))));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('contest_prize')), findsNothing);
+      expect(find.byKey(const Key('contest_winner_prize')), findsNothing);
+      await tester.tap(find.text('Rules'));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('badges and XP only'), findsOneWidget);
     });
 
     testWidgets('no winners card after a week nobody was ranked in', (tester) async {
