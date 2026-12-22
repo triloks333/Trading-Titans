@@ -10,6 +10,7 @@ import '../../services/theme_service.dart';
 import '../../widgets/auth_kit.dart';
 import '../../widgets/error_state.dart';
 import '../../widgets/skeleton.dart';
+import '../../widgets/titan_avatar.dart';
 import 'challenges_screen.dart';
 import 'following_screen.dart';
 import '../../services/plan_service.dart';
@@ -18,14 +19,6 @@ import '../../widgets/upgrade_sheet.dart';
 import 'contest_screen.dart';
 import '../../services/contest_service.dart';
 import '../../services/action_reaction_engine.dart';
-
-/// The letter in a row's avatar. Names are user input, so blank, whitespace-only
-/// and multi-code-unit names must not throw (that would blank the whole tab).
-String avatarInitial(String? name) {
-  final trimmed = (name ?? '').trim();
-  if (trimmed.isEmpty) return '?';
-  return trimmed.characters.first.toUpperCase();
-}
 
 /// How a user's own standing is described, given their zero-based rank.
 String standingLabel(int index) {
