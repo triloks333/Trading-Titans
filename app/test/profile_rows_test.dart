@@ -15,6 +15,7 @@ import 'package:mobile/screens/main/analytics_screen.dart';
 import 'package:mobile/screens/main/autopsy_screen.dart';
 import 'package:mobile/screens/main/challenges_screen.dart';
 import 'package:mobile/screens/main/chat_screen.dart';
+import 'package:mobile/screens/main/friends_screen.dart';
 import 'package:mobile/screens/main/glossary_screen.dart';
 import 'package:mobile/screens/main/notifications_screen.dart';
 import 'package:mobile/screens/main/orders_screen.dart';
@@ -40,6 +41,7 @@ Future<void> _loadFonts() async {
 }
 
 const rows = <String, Type>{
+  'Friends': FriendsScreen,
   'Challenges & rewards': ChallengesScreen,
   'Refer & earn': ReferEarnScreen,
   'Order history': OrdersScreen,

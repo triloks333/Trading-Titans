@@ -13,10 +13,15 @@ import 'package:mobile/screens/main/compete_screen.dart';
 import 'package:mobile/screens/main/friends_chat_view.dart';
 import 'package:mobile/screens/main/friends_screen.dart';
 import 'package:mobile/screens/main/notifications_screen.dart';
+import 'package:mobile/screens/main/profile_screen.dart';
+import 'package:mobile/services/app_flags_service.dart';
 import 'package:mobile/services/auth_service.dart';
 import 'package:mobile/services/chat_service.dart';
+import 'package:mobile/services/currency_service.dart';
 import 'package:mobile/services/friend_chat_service.dart';
 import 'package:mobile/services/notification_service.dart';
+import 'package:mobile/services/plan_service.dart';
+import 'package:mobile/services/theme_service.dart';
 import 'package:mobile/widgets/swipe_to_reply.dart';
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -284,6 +289,21 @@ void main() {
     await settle(tester);
     expect(ChatService.isChatRoomActive, isTrue);
     expect(FriendChatService.isOpen, isFalse);
+    await close(tester);
+  });
+
+  testWidgets('Profile shows Friends above every group, with waiting requests', (tester) async {
+    await show(
+      tester,
+      MultiProvider(providers: [
+        ChangeNotifierProvider.value(value: ThemeService()),
+        ChangeNotifierProvider.value(value: AppFlagsService.instance),
+        ChangeNotifierProvider.value(value: CurrencyService.instance),
+        ChangeNotifierProvider.value(value: PlanService.instance),
+      ], child: const ProfileScreen()),
+    );
+    expect(find.text('1 friend request waiting'), findsOneWidget);
+    expect(tester.getTopLeft(find.text('Friends')).dy, lessThan(tester.getTopLeft(find.text('ACCOUNT')).dy));
     await close(tester);
   });
 
