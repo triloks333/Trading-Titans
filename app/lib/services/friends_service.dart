@@ -91,7 +91,7 @@ class FriendsException implements Exception {
 
 /// Friend requests, blocking and people search.
 ///
-/// Every rule lives in the database (`20261224000000_friends.sql`); this class
+/// Every rule lives in the database (`20261224000010_friends.sql`); this class
 /// only calls it. Each action returns the new [FriendStatus], and [changes]
 /// ticks after one so other open screens can refresh.
 class FriendsService {
