@@ -34,6 +34,7 @@ import '../../services/churn_telemetry_service.dart';
 import 'analytics_screen.dart';
 import 'autopsy_screen.dart';
 import 'chat_screen.dart';
+import 'convert_account_screen.dart';
 import 'first_trade_screen.dart';
 import 'muhurat_screen.dart' show istLabel;
 import 'news_list_screen.dart';
@@ -363,6 +364,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
                             child: PriceFreshnessNote(),
                           ),
                         _valueSection(user?.walletBalance ?? 0, user?.totalRealizedPnl ?? 0),
+                        if (context.watch<AuthService>().isGuest) _guestEmailCard(),
                         const HomeCupCard(),
                         if (_needsFirstTrade) _firstTradeCard(),
                         _quickActions(),
@@ -639,6 +641,38 @@ class _DashboardScreenState extends State<DashboardScreen> {
       ),
     );
   }
+
+  /// Guests lose everything on uninstall; one card asks them to add an email.
+  Widget _guestEmailCard() => Padding(
+        padding: const EdgeInsets.fromLTRB(AppSpacing.lg, AppSpacing.md, AppSpacing.lg, 0),
+        child: Material(
+          color: AppColors.titanGoldSoft,
+          shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(AppRadius.lg), side: BorderSide(color: AppColors.titanGold)),
+          child: InkWell(
+            key: const Key('home_guest_email_card'),
+            borderRadius: BorderRadius.circular(AppRadius.lg),
+            onTap: () {
+              ChurnTelemetryService.instance.recordButtonTap('home_guest_add_email_card');
+              Navigator.of(context).push(MaterialPageRoute(builder: (_) => const ConvertAccountScreen()));
+            },
+            child: Padding(
+              padding: const EdgeInsets.all(AppSpacing.md),
+              child: Row(children: [
+                Icon(Icons.mark_email_unread_outlined, size: 26, color: AppColors.titanGold),
+                const SizedBox(width: AppSpacing.md),
+                Expanded(
+                  child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                    Text('Add your email to keep your progress', style: AppText.bodyBold),
+                    Text('Guest accounts are lost if you uninstall. Make yours permanent and get ₹1,100.', style: AppText.bodySmall),
+                  ]),
+                ),
+                Icon(Icons.chevron_right_rounded, color: AppColors.ink4),
+              ]),
+            ),
+          ),
+        ),
+      );
 
   Widget _quickActions() {
     final actions = <(IconData, String, VoidCallback)>[

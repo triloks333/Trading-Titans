@@ -11,6 +11,21 @@ entry here, at the top, before arming.
 
 ---
 
+## 2.1.3 (versionCode 73)
+
+Built on 2.1.2 (72). Fix: the order screen no longer crashes when you trade an option or future you already hold (commit f3b2cec, health thread). Day 6 of the 100-ideas plan: empty screens get one action (idea 7: Watchlist "Find stocks", Notifications "Explore markets", What-If search "Clear search"), and a Home card asks guests to add an email (idea 9). Minimum version stays 2.0.9.
+
+### Play Store "What's new" (paste this)
+
+```
+• Fixed a crash when trading an option or future you already hold
+• Empty screens now point you to your next step
+• Guests can keep their progress by adding an email from Home
+• Small fixes and improvements
+```
+
+---
+
 ## 2.1.2 (versionCode 72)
 
 Days 3 to 5 of the 100-ideas plan, built on 2.1.1 (71). Day 3: last week's winners card on the Cup screen (idea 23). Day 4: NEW WEEK tag on the Home Cup card (21), "N players have joined" on the join card (34), one-tap Cup sheet after a first trade (35). Day 5: Play rating ask after a profitable sale, at most every 60 days (93); "You're offline" error screens and a Report a problem link on error screens (86); plain order confirmations with a short vibration (91); Report a problem in Profile, with app version and screen added to the report (92). Server: Day 3 migration live since 19 Dec; Day 4 migration (Monday kickoff push, Wednesday rank push) waits for Manav's yes. Minimum version stays 2.0.9.

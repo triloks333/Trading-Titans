@@ -512,6 +512,11 @@ class _AssetSearchBottomSheetState extends State<_AssetSearchBottomSheet> {
                         icon: Icons.search_off_rounded,
                         title: 'No results',
                         message: 'No matches for "${_searchController.text.trim()}". Try a different name or symbol.',
+                        actionLabel: 'Clear search',
+                        onAction: () => setState(() {
+                          _searchController.clear();
+                          _results = [];
+                        }),
                       )
                     : ListView.builder(
                     padding: const EdgeInsets.symmetric(horizontal: AppSpacing.lg),

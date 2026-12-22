@@ -10,6 +10,7 @@ import 'chat_screen.dart';
 import 'package:url_launcher/url_launcher.dart';
 import '../../widgets/app_network_image.dart';
 import '../../services/nav_tab_service.dart';
+import '../../services/churn_telemetry_service.dart';
 import 'stock_detail_screen.dart';
 import 'subscribe_screen.dart';
 import 'orders_screen.dart';
@@ -318,6 +319,12 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
                                 ? "You're all caught up"
                                 : 'No ${kNoticeKindLabels[_filter]!.toLowerCase()} notifications',
                             message: 'Order fills, price alerts, chat mentions and announcements will appear here.',
+                            actionLabel: 'Explore markets',
+                            onAction: () {
+                              ChurnTelemetryService.instance.recordButtonTap('notifications_empty_explore');
+                              Navigator.of(context).popUntil((r) => r.isFirst);
+                              NavTabService.goToTab(NavTabService.trade);
+                            },
                           ),
                         ])
                       : ListView.builder(
