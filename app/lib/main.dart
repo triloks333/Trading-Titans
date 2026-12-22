@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
-import 'package:flutter/foundation.dart' show defaultTargetPlatform, kIsWeb;
+import 'package:flutter/foundation.dart'
+    show LicenseEntryWithLineBreaks, LicenseRegistry, defaultTargetPlatform, kIsWeb;
+import 'package:flutter/services.dart' show rootBundle;
 import 'package:provider/provider.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'core/theme.dart';
@@ -30,6 +32,12 @@ import 'core/unknown_route_sink.dart';
 Future<void> main() async {
   ChurnTelemetryService.processStart = DateTime.now();
   WidgetsFlutterBinding.ensureInitialized();
+  // The bundled IBM Plex fonts are under the SIL Open Font License, which asks
+  // that the licence ships with them.
+  LicenseRegistry.addLicense(() async* {
+    final String license = await rootBundle.loadString('google_fonts/OFL.txt');
+    yield LicenseEntryWithLineBreaks(<String>['google_fonts'], license);
+  });
   await Supabase.initialize(
     url: supabaseUrl,
     anonKey: supabaseAnonKey,
