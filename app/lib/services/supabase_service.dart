@@ -1701,31 +1701,34 @@ class SupabaseService {
     final deadline = DateTime.now().add(timeout);
     while (DateTime.now().isBefore(deadline)) {
       try {
-        if (session.kind == 'subscription') {
-          final subId = session.subscriptionId ?? session.orderId;
-          if (subId != null) {
-            final row = await client
-                .from('subscriptions')
-                .select('status')
-                .eq('provider_subscription_id', subId)
-                .maybeSingle();
-            if (row?['status'] == 'active') return true;
-          }
-        }
-        if (session.orderId != null) {
-          final row = await client
-              .from('payment_orders')
-              .select('status, credited_at')
-              .eq('provider_order_id', session.orderId!)
-              .maybeSingle();
-          if (row?['credited_at'] != null || row?['status'] == 'paid') {
-            return true;
-          }
-        }
+        if (await isPaymentGranted(session)) return true;
       } catch (_) {}
       await Future.delayed(const Duration(milliseconds: 1500));
     }
     return false;
+  }
+
+  /// Whether `razorpay-webhook` has credited [session]. Throws when the server
+  /// cannot be reached, so "offline" is never mistaken for "not paid".
+  Future<bool> isPaymentGranted(PaymentSession session) async {
+    if (session.kind == 'subscription') {
+      final subId = session.subscriptionId ?? session.orderId;
+      if (subId != null) {
+        final row = await client
+            .from('subscriptions')
+            .select('status')
+            .eq('provider_subscription_id', subId)
+            .maybeSingle();
+        if (row?['status'] == 'active') return true;
+      }
+    }
+    if (session.orderId == null) return false;
+    final row = await client
+        .from('payment_orders')
+        .select('status, credited_at')
+        .eq('provider_order_id', session.orderId!)
+        .maybeSingle();
+    return row?['credited_at'] != null || row?['status'] == 'paid';
   }
 
   Future<Map<String, dynamic>> getAutopsy() async {
