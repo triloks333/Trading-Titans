@@ -86,6 +86,8 @@ void main() {
 
     final card = find.text('Your edge is working'); // avg win 25 beats avg loss 7.5
     await tester.scrollUntilVisible(card, 120, scrollable: find.byType(Scrollable).first);
+    await tester.ensureVisible(card);
+    await tester.pump();
     await tester.tap(card);
     for (var i = 0; i < 6; i++) {
       await tester.pump(const Duration(milliseconds: 200));

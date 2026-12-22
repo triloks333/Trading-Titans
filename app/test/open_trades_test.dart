@@ -235,6 +235,10 @@ void main() {
     });
 
     test('an exchange holiday grades the day before it', () {
+      // Other test files replace this list, and all files can share one process.
+      final holidays = MarketHours.indianHolidays;
+      addTearDown(() => MarketHours.indianHolidays = holidays);
+      MarketHours.indianHolidays = {'2026-12-25'};
       expect(MarketHours.isOpen('stock', at: ist(25, 12)), isFalse);
       final t = share()
         ..value(

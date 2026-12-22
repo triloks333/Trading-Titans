@@ -113,7 +113,7 @@ class _OpenTradeCardState extends State<OpenTradeCard> {
           child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
             Expanded(child: Text(label, style: AppFonts.sans(size: 13, color: AppColors.ink3))),
             const SizedBox(width: 12),
-            Flexible(child: Text(value, textAlign: TextAlign.right, style: AppFonts.mono(size: 13, color: color ?? AppColors.ink))),
+            Expanded(child: Text(value, textAlign: TextAlign.right, style: AppFonts.mono(size: 13, color: color ?? AppColors.ink))),
           ]),
         );
     final pnl = t.pnl;
