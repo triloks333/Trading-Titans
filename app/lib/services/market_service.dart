@@ -992,32 +992,6 @@ class MarketService {
     }).toList();
   }
 
-  static Future<Map<String, dynamic>?> simulateWhatIf(
-    String symbol,
-    String market,
-    double amount,
-    int years,
-  ) async {
-    try {
-      final response = await http
-          .post(
-            Uri.parse('$_functionsBase/whatif'),
-            headers: _headers,
-            body: jsonEncode({
-              'symbol': symbol,
-              'market': market,
-              'amount': amount,
-              'years_ago': years,
-            }),
-          )
-          .timeout(_timeout);
-      if (response.statusCode == 200) {
-        return jsonDecode(response.body);
-      }
-    } catch (_) {}
-    return null;
-  }
-
   static Future<Map<String, dynamic>?> getOptionChain(
     String symbol, {
     String market = 'stock',
