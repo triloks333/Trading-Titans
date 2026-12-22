@@ -155,12 +155,15 @@ const nseClose = async (s: string, strike: number, type: string, close: number, 
   await sql(`insert into nse_fo_bhavcopy(symbol,expiry_date,strike_price,option_type,trading_symbol,close_price,volume_value,trading_date,underlying_price)
     values($1,$2,$3,$4,$5,$6,$7,$8,$9)`, [s, istDay(7), strike, type, `${s}${strike}${type}`, close, traded, istDay(-1), underlying]);
 };
-const optionFill = async (s: string, strike: number, type: string) => {
-  const u = await newUser(1e6);
+/** What app 2.1.4 and newer does before it shows an option's price. */
+const openInNewApp = (u: string, s: string) => sql("with me as materialized (select set_config('request.jwt.claim.sub', $1, true) id) select option_vols($2) from me where id is not null", [u, s]);
+const optionFill = async (s: string, strike: number, type: string, newApp = true, u = "") => {
+  u ||= await newUser(1e6);
+  if (newApp) await openInNewApp(u, s);
   await sql(`insert into orders(user_id,symbol,market,side,quantity,price,total,status,instrument_type,strike_price,option_type,expiry_date)
     values($1,$2,'stock','buy',3000,1,3000,'pending','OPTION',$3,$4,$5)`, [u, `${s}-${istDay(7)}-${strike}-${type}`, strike, type, istDay(7)]);
   await run(u);
-  return (await sql("select price::float p from orders where user_id=$1 and status='executed'", [u]))[0]?.p;
+  return (await sql("select price::float p from orders where user_id=$1 and status='executed' order by created_at desc limit 1", [u]))[0]?.p;
 };
 const chain = async (s: string, underlying: number | null) => {
   await nseClose(s, 0, "", 188.97, 1, underlying);
@@ -178,6 +181,19 @@ t("options: with the flag on an order fills near the NSE price and moves with th
   ok(call205 > 0.12 && call205 < 0.23, `205 call ${call205}`); ok(put > 0.12 && put < 0.35, `177.5 put ${put}`);
   await setPrice("WIP", 189.6); near(await optionFill("WIP", 190, "CE"), 2.14, "at the money", 0.25);
   await setPrice("WIP", 192); ok(await optionFill("WIP", 205, "CE") > call205, "did not move with the share");
+});
+t("options: an app older than 2.1.4 fills at the flat price it shows, and moves over on updating", async () => {
+  await chain("AGE", 189.6); await setPrice("AGE", 188.7);
+  const u = await newUser(1e6);
+  ok(await optionFill("AGE", 205, "CE", false, u) === 0.05, "old app got a price it never showed");
+  ok(await optionFill("AGE", 205, "CE", true, u) > 0.12, "still flat after updating");
+  ok(await optionFill("AGE", 205, "CE", false) === 0.05, "one person's update changed another's price");
+});
+t("options: opening one while the flag is off does not move a person to the new price", async () => {
+  await sql("update app_flags set enabled = false where key = 'option_vols_enabled'");
+  const u = await newUser(1e6); await openInNewApp(u, "AGE");
+  await sql("update app_flags set enabled = true where key = 'option_vols_enabled'");
+  ok(await optionFill("AGE", 205, "CE", false, u) === 0.05, "moved too early");
 });
 t("options: strikes that did not trade are ignored, and older files without a share price still work", async () => {
   await chain("OLD", null);

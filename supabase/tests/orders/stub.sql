@@ -1,4 +1,6 @@
 create role anon nologin; create role authenticated nologin; create role service_role nologin bypassrls;
+create schema auth;
+create function auth.uid() returns uuid language sql stable as $$ select nullif(current_setting('request.jwt.claim.sub', true), '')::uuid $$;
 create schema cron;
 create table cron.job (jobname text, schedule text);
 create function cron.unschedule(p text) returns boolean language sql as $$ delete from cron.job where jobname = p; select true $$;

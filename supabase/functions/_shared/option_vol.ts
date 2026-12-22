@@ -29,17 +29,24 @@ export function pickVol(points: VolPoint[], expiry: string | null | undefined, s
 const TTL_MS = 10 * 60 * 1000;
 const cache = new Map<string, { at: number; points: VolPoint[] }>();
 
-/** Loads one underlying's volatilities. A failed read keeps the last good ones. */
+/**
+ * Loads one underlying's volatilities. A failed read keeps the last good ones.
+ * The order functions pass the person: people on an app older than 2.1.4 get none
+ * (public.option_vols_for), so their orders fill at the flat price their screen shows.
+ */
 export async function loadVols(
   underlying: string,
   read: (underlying: string) => PromiseLike<unknown>,
+  userId = "",
 ): Promise<VolPoint[]> {
-  const hit = cache.get(underlying);
+  const key = `${userId}|${underlying}`;
+  const hit = cache.get(key);
   if (hit && Date.now() - hit.at < TTL_MS) return hit.points;
   try {
     const data = await read(underlying);
     if (Array.isArray(data)) {
-      cache.set(underlying, { at: Date.now(), points: data as VolPoint[] });
+      // None is not kept for a person: their app may start showing the new price any moment.
+      if (data.length > 0 || !userId) cache.set(key, { at: Date.now(), points: data as VolPoint[] });
       return data as VolPoint[];
     }
   } catch (e) {

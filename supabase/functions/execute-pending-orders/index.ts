@@ -307,7 +307,7 @@ serve(async (req) => {
       // test below compares like with like: `execution_reference_price` stores
       // the underlying spot, while a derivative's limit is on the premium.
       const vol = itype === "OPTION"
-        ? pickVol(await loadVols(underlyingKey, async (u) => (await supabase.rpc("option_vols", { p_underlying: u })).data), o.expiry_date, Number(o.strike_price ?? 0))
+        ? pickVol(await loadVols(underlyingKey, async (u) => (await supabase.rpc("option_vols_for", { p_user: userId, p_underlying: u })).data, userId), o.expiry_date, Number(o.strike_price ?? 0))
         : 0;
       const priceFor = (s: number): number => {
         if (itype === "FUTURE") return futurePrice(s, daysToExpiry(o.expiry_date) ?? 15);
