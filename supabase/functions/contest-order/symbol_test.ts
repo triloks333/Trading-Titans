@@ -16,6 +16,12 @@ Deno.test("crypto drops its quote currency", () => {
   assertEquals(contestSymbolKey("B/T", "crypto"), "");
 });
 
+Deno.test("US tickers use the stored class-share form", () => {
+  assertEquals(contestSymbolKey("aapl", "us_stock"), "AAPL");
+  assertEquals(contestSymbolKey("BRK.B", "us_stock"), "BRK-B");
+  assertEquals(contestSymbolKey("^GSPC", "us_stock"), "");
+});
+
 Deno.test("junk is refused", () => {
   assertEquals(contestSymbolKey("", "stock"), "");
   assertEquals(contestSymbolKey("DROP TABLE", "stock"), "");

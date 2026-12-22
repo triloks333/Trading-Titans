@@ -3,10 +3,10 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
-import '../core/money.dart';
 import '../core/theme.dart';
 import '../screens/main/contest_screen.dart';
 import '../services/churn_telemetry_service.dart';
+import '../services/contest_markets.dart';
 import '../services/contest_service.dart';
 
 /// Titans Cup on Home: this week's contest with a live countdown, and Join in
@@ -131,7 +131,7 @@ class _HomeCupCardState extends State<HomeCupCard> {
               Text(countdown, key: const Key('home_cup_countdown'), style: AppFonts.mono(size: 14, weight: FontWeight.w600, color: AppColors.ink)),
               const SizedBox(height: 2),
               Text(
-                '$entrants player${entrants == 1 ? '' : 's'} · everyone starts with ${Money.wallet((contest['starting_cash'] as num?) ?? 0)}',
+                '$entrants player${entrants == 1 ? '' : 's'} · everyone starts with ${cupMoney((contest['starting_cash'] as num?) ?? 0)}',
                 style: AppText.bodySmall,
               ),
               const SizedBox(height: AppSpacing.md),
@@ -259,7 +259,7 @@ class _CupJoinPromptState extends State<CupJoinPrompt> {
 
   @override
   Widget build(BuildContext context) {
-    final cash = Money.wallet((widget.contest['starting_cash'] as num?) ?? 0);
+    final cash = cupMoney((widget.contest['starting_cash'] as num?) ?? 0);
     return SafeArea(
       child: Padding(
         padding: const EdgeInsets.all(AppSpacing.xl),

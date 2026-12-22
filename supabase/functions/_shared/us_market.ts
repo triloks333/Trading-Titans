@@ -129,13 +129,10 @@ let _cachedAt = 0;
 const RATE_TTL_MS = 10 * 60 * 1000;
 
 /**
- * USD -> INR rate. Falls back to the last known value, then to a constant, so a
- * Yahoo outage can never price an order at zero.
- *
- * The caller must persist the returned rate on the order row: without it a past
- * trade's INR cost cannot be reconciled against its USD price later.
+ * USD -> INR rate from Yahoo, or null when it cannot be read. For callers that
+ * must not act on a made-up rate; everyone else wants getUsdInrRate().
  */
-export async function getUsdInrRate(): Promise<number> {
+export async function fetchUsdInrRate(): Promise<number | null> {
   const now = Date.now();
   if (_cachedRate > 0 && now - _cachedAt < RATE_TTL_MS) return _cachedRate;
   try {
@@ -152,8 +149,21 @@ export async function getUsdInrRate(): Promise<number> {
       }
     }
   } catch (_) {
-    // fall through to the cached or default value
+    // reported as null
   }
+  return null;
+}
+
+/**
+ * USD -> INR rate. Falls back to the last known value, then to a constant, so a
+ * Yahoo outage can never price an order at zero.
+ *
+ * The caller must persist the returned rate on the order row: without it a past
+ * trade's INR cost cannot be reconciled against its USD price later.
+ */
+export async function getUsdInrRate(): Promise<number> {
+  const rate = await fetchUsdInrRate();
+  if (rate !== null) return rate;
   if (_cachedRate > 0) return _cachedRate;
   // ponytail: last-resort constant so an FX outage degrades instead of failing.
   // Stored on the order as usual, so such fills stay identifiable.

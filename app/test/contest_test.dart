@@ -9,7 +9,10 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 
 import 'package:mobile/core/theme.dart';
 import 'package:mobile/screens/main/compete_screen.dart';
+import 'package:mobile/models/quote.dart';
+import 'package:mobile/screens/main/contest_market_screen.dart';
 import 'package:mobile/screens/main/contest_screen.dart';
+import 'package:mobile/services/contest_markets.dart';
 import 'package:mobile/services/contest_service.dart';
 import 'package:mobile/widgets/home_cup_card.dart';
 
@@ -59,6 +62,7 @@ class FakeContestApi implements ContestApi {
   Future<List<Map<String, dynamic>>> board({String? contestId, int limit = 100}) async => contestId == 'c0' ? lastWeek ?? const [] : [
         {'rank': 1, 'name': 'Bilal', 'equity': 1019400, 'return_pct': 1.94, 'trades': 4, 'qualified': true, 'is_me': joined, 'badge': null},
         {'rank': 2, 'name': 'Asha', 'equity': 999500, 'return_pct': -0.05, 'trades': 3, 'qualified': true, 'is_me': false, 'badge': null},
+        {'rank': null, 'name': 'Farah', 'equity': 1000000, 'return_pct': 0, 'trades': 0, 'qualified': false, 'is_me': false, 'badge': null},
         if (!joined) {'rank': null, 'name': 'Dev', 'equity': 1000000, 'return_pct': 0, 'trades': 1, 'qualified': false, 'is_me': true, 'badge': null},
       ];
 
@@ -91,6 +95,16 @@ class _FailingContestApi extends FakeContestApi {
   @override
   Future<Map<String, dynamic>> current() async => throw ContestException('offline');
 }
+
+/// Live prices without a network. Change [_live] and wait for the next check.
+final _live = <String, double>{};
+Future<Map<String, Quote>> _quotes(List<CupPair> pairs) async => {
+      for (final p in pairs)
+        if (_live[p.symbol] case final price?)
+          '${p.symbol}\x1F${p.market}': Quote(
+            symbol: p.symbol, yfSymbol: p.symbol, name: p.symbol, price: price, previousClose: price / 1.05,
+            change: price - price / 1.05, changePct: 5, currency: p.market == 'us_stock' ? 'USD' : 'INR', market: p.market),
+    };
 
 Widget _app(Widget home) => MaterialApp(theme: AppTheme.lightTheme, home: home);
 
@@ -151,6 +165,51 @@ void main() {
     test('money rules match the database', () {
       expect(positionCap(_contest()), 250000);
       expect(buyCost(10000, 15), closeTo(150150, 0.001));
+    });
+
+    test('money has separators', () {
+      expect(cupMoney(1000000), '₹10,00,000');
+      expect(cupMoney(999), '₹999');
+      expect(cupMoney(12345678.5, decimals: 2), '₹1,23,45,678.50');
+      expect(cupMoney(-1234.5, decimals: 2, signed: true), '−₹1,234.50');
+      expect(cupMoney(-0.001, decimals: 2, signed: true), '+₹0.00');
+      expect(groupDigits('1234567', indian: false), '1,234,567');
+    });
+
+    test('search puts the exact ticker first', () {
+      const all = [
+        (symbol: 'SBILIFE', name: 'Life'),
+        (symbol: 'UTISBI', name: 'x'),
+        (symbol: 'SBI', name: 'y'),
+        (symbol: 'ABC', name: 'Sbi Cards'),
+      ];
+      expect([for (final i in searchInstruments(all, 'sbi')) i.symbol], ['SBI', 'SBILIFE', 'UTISBI', 'ABC']);
+    });
+
+    test('Max respects cash, the cap and what is held', () {
+      expect(cupMaxBuy(price: 1000, cash: 1000000, cap: 250000, held: 50, feeBps: 10, fractional: false), 200);
+      expect(cupMaxBuy(price: 1000, cash: 10000, cap: 250000, held: 0, feeBps: 10, fractional: false), 9);
+      expect(cupMaxBuy(price: 1000, cash: 1000000, cap: 250000, held: 300, feeBps: 10, fractional: false), 0);
+    });
+
+    test("today's profit counts shares bought today from their cost", () {
+      // Tuesday 22 Dec 2026, 12:00 IST. Held 10 overnight, bought 5 today at 105.
+      final now = DateTime.utc(2026, 12, 22, 6, 30);
+      final q = Quote(symbol: 'X', yfSymbol: 'X', name: 'X', price: 110, previousClose: 100, change: 10, changePct: 10, currency: 'INR', market: 'stock');
+      final h = CupHolding(const {'symbol': 'X', 'market': 'stock', 'quantity': 15, 'avg_price': 90}, quote: q, usdInr: 90);
+      final orders = [
+        {'symbol': 'X', 'market': 'stock', 'side': 'buy', 'quantity': 5, 'total': 525, 'created_at': '2026-12-22T05:00:00Z'},
+        {'symbol': 'X', 'market': 'stock', 'side': 'buy', 'quantity': 10, 'total': 800, 'created_at': '2026-12-21T05:00:00Z'},
+      ];
+      expect(h.dayPnl(orders, now: now), closeTo(10 * 10 + 5 * 5, 0.001));
+    });
+
+    test('a US holding is valued in rupees at the contest rate', () {
+      final q = Quote(symbol: 'AAPL', yfSymbol: 'AAPL', name: 'Apple', price: 330, previousClose: 300, change: 30, changePct: 10, currency: 'USD', market: 'us_stock');
+      final h = CupHolding(const {'symbol': 'AAPL', 'market': 'us_stock', 'quantity': 5, 'avg_price': 27000}, quote: q, usdInr: 90);
+      expect(h.value, 148500);
+      expect(h.pnlPct, closeTo(10, 1e-9));
+      expect(h.dayPnl(const []), closeTo(13500, 1e-6));
     });
 
     test('server error text is unwrapped', () {
@@ -265,7 +324,15 @@ void main() {
   });
 
   group('screen', () {
+    /// A phone-width page tall enough to show every section without scrolling.
+    void tall(WidgetTester tester) {
+      tester.view.physicalSize = const Size(430, 1600);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+    }
+
     testWidgets('not joined: header, join, then entry card', (tester) async {
+      tall(tester);
       final api = FakeContestApi();
       await tester.pumpWidget(_app(ContestScreen(api: api)));
       await tester.pumpAndSettle();
@@ -293,36 +360,171 @@ void main() {
     });
 
     testWidgets('portfolio and rules tabs', (tester) async {
+      tall(tester);
       await tester.pumpWidget(_app(ContestScreen(api: FakeContestApi(joined: true))));
       await tester.pumpAndSettle();
       await tester.tap(find.text('My trades'));
       await tester.pumpAndSettle();
       expect(find.text('SOL'), findsOneWidget);
-      await tester.scrollUntilVisible(find.textContaining('Bought 15'), 200);
       expect(find.textContaining('Bought 15'), findsOneWidget);
 
-      await tester.scrollUntilVisible(find.text('Rules'), -200);
       await tester.tap(find.text('Rules'));
       await tester.pumpAndSettle();
-      await tester.scrollUntilVisible(find.textContaining('no real money'), 200);
       expect(find.textContaining('no real money'), findsOneWidget);
     });
 
-    testWidgets('sell from a holding shows the server refusal', (tester) async {
-      final api = FakeContestApi(joined: true, orderError: 'You only hold 15 SOL');
-      await tester.pumpWidget(_app(ContestScreen(api: api)));
+    /// Opens My trades with one SOL holding, bought at 10,000.
+    Future<void> openMyTrades(WidgetTester tester, ContestApi api) async {
+      tall(tester);
+      _live['SOL'] = 10500;
+      await tester.pumpWidget(_app(ContestScreen(api: api, quoteLoader: _quotes)));
       await tester.pumpAndSettle();
       await tester.tap(find.text('My trades'));
       await tester.pumpAndSettle();
-      await tester.tap(find.text('SOL'));
+    }
+
+    testWidgets('sell from a holding shows the server refusal', (tester) async {
+      final api = FakeContestApi(joined: true, orderError: 'You only hold 15 SOL');
+      await openMyTrades(tester, api);
+      await tester.tap(find.byKey(const Key('cup_sell_SOL')));
       await tester.pumpAndSettle();
-      expect(find.text('Contest trade'), findsOneWidget);
       await tester.enterText(find.byKey(const Key('contest_qty')), '20');
       await tester.pump();
       await tester.tap(find.byKey(const Key('contest_submit')));
       await tester.pumpAndSettle();
       expect(find.text('You only hold 15 SOL'), findsOneWidget);
       expect(api.orders, isEmpty);
+    });
+
+    testWidgets('part of a holding can be sold with one chip', (tester) async {
+      final api = FakeContestApi(joined: true);
+      await openMyTrades(tester, api);
+      await tester.tap(find.byKey(const Key('cup_sell_SOL')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('50%'));
+      await tester.pump();
+      await tester.tap(find.byKey(const Key('contest_submit')));
+      await tester.pumpAndSettle();
+      expect(api.orders.single, {'symbol': 'SOL', 'market': 'crypto', 'side': 'sell', 'quantity': 7.5});
+      expect(find.text('Sold 7.5 SOL'), findsOneWidget);
+    });
+
+    testWidgets('My trades and the balance follow the price without a refresh', (tester) async {
+      await openMyTrades(tester, FakeContestApi(joined: true));
+      String pnl() => tester.widget<Text>(find.byKey(const Key('cup_total_pnl'))).data!;
+      String balance() => tester.widget<Text>(find.byKey(const Key('contest_equity'))).data!;
+      expect(pnl(), '+₹7,500.00');
+      expect(balance(), '₹10,57,500');
+
+      _live['SOL'] = 11000;
+      await tester.pump(const Duration(seconds: 5));
+      await tester.pump();
+      expect(pnl(), '+₹15,000.00');
+      expect(balance(), '₹10,65,000');
+    });
+
+    testWidgets('tapping a holding opens its details', (tester) async {
+      await openMyTrades(tester, FakeContestApi(joined: true));
+      await tester.tap(find.text('SOL'));
+      await tester.pumpAndSettle();
+      expect(find.text('Average price'), findsOneWidget);
+      expect(find.text('YOUR SOL TRADES'), findsOneWidget);
+    });
+
+    testWidgets('everyone who joined is on the leaderboard', (tester) async {
+      tall(tester);
+      await tester.pumpWidget(_app(ContestScreen(api: FakeContestApi(joined: true), quoteLoader: _quotes)));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('contest_waiting')), findsOneWidget);
+      expect(find.text('0 trades'), findsOneWidget);
+      expect(tester.getTopLeft(find.text('Asha')).dy, lessThan(tester.getTopLeft(find.text('Farah')).dy));
+    });
+
+    group('market list', () {
+      Future<List<CupInstrument>> list(String market) async => switch (market) {
+            'us_stock' => kCupUsStocks,
+            'crypto' => const [(symbol: 'BTC', name: 'Bitcoin'), (symbol: 'SOL', name: 'Solana')],
+            _ => [
+                (symbol: 'RELIANCE', name: 'Reliance Industries'),
+                for (var i = 0; i < 2000; i++) (symbol: 'ZZ${i.toString().padLeft(4, '0')}', name: 'Company $i'),
+              ],
+          };
+      Widget screen(ContestApi api, {Map<String, dynamic> extra = const {}, CupQuoteLoader quotes = _quotes}) => _app(ContestMarketScreen(
+            api: api,
+            contest: {..._contest(), ...extra},
+            portfolio: const {
+              'cash': 900000,
+              'positions': [
+                {'symbol': 'SOL', 'market': 'crypto', 'quantity': 15, 'avg_price': 10000},
+              ],
+            },
+            listLoader: list,
+            quoteLoader: quotes,
+            search: (q, m) async => [
+              {'symbol': 'ZTS', 'name': 'Zoetis'},
+            ],
+          ));
+      Future<void> settle(WidgetTester tester) async {
+        await tester.pumpAndSettle();
+        await tester.pump(const Duration(milliseconds: 400));
+        await tester.pumpAndSettle();
+      }
+
+      testWidgets('lists everything and prices only the rows on screen', (tester) async {
+        final asked = <String>{};
+        await tester.pumpWidget(screen(FakeContestApi(joined: true), quotes: (p) {
+          asked.addAll([for (final x in p) x.symbol]);
+          return _quotes(p);
+        }));
+        await settle(tester);
+        expect(find.textContaining('ALL STOCKS, A TO Z · 2,001'), findsOneWidget);
+        expect(find.text('Contest cash ₹9,00,000'), findsOneWidget);
+        expect(asked, contains('RELIANCE'));
+        expect(asked.length, lessThan(30));
+      });
+
+      testWidgets('buys a coin from the list and marks what is held', (tester) async {
+        _live['SOL'] = 10500;
+        final api = FakeContestApi(joined: true);
+        await tester.pumpWidget(screen(api));
+        await settle(tester);
+        await tester.tap(find.text('Crypto'));
+        await settle(tester);
+        expect(find.text('HELD 15'), findsWidgets);
+        await tester.tap(find.text('Solana').first);
+        await tester.pumpAndSettle();
+        await tester.enterText(find.byKey(const Key('contest_qty')), '2');
+        await tester.pump();
+        await tester.tap(find.byKey(const Key('contest_submit')));
+        await tester.pumpAndSettle();
+        expect(api.orders.single, {'symbol': 'SOL', 'market': 'crypto', 'side': 'buy', 'quantity': 2.0});
+      });
+
+      testWidgets('US stocks are priced in rupees at the contest rate, and search reaches the rest', (tester) async {
+        _live['AAPL'] = 300;
+        await tester.pumpWidget(screen(FakeContestApi(joined: true), extra: {'us_stocks': true, 'usd_inr': 90}));
+        await settle(tester);
+        await tester.tap(find.text('US Stocks'));
+        await settle(tester);
+        expect(find.text('₹27,000.00'), findsWidgets);
+        await tester.enterText(find.byKey(const Key('contest_search')), 'zoetis');
+        await settle(tester);
+        expect(find.text('ZTS'), findsOneWidget);
+      });
+
+      testWidgets('a week that began without US stocks says when they start', (tester) async {
+        await tester.pumpWidget(screen(FakeContestApi(joined: true), extra: {'us_stocks': false}));
+        await settle(tester);
+        await tester.tap(find.text('US Stocks'));
+        await settle(tester);
+        expect(find.text('US stocks start next week'), findsOneWidget);
+      });
+
+      testWidgets('no US tab until the server supports them', (tester) async {
+        await tester.pumpWidget(screen(FakeContestApi(joined: true)));
+        await settle(tester);
+        expect(find.text('US Stocks'), findsNothing);
+      });
     });
 
     testWidgets("last week's winners show above the board", (tester) async {
