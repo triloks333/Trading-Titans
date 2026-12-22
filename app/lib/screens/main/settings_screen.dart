@@ -14,6 +14,7 @@ import '../../services/app_flags_service.dart';
 import '../../services/auth_service.dart';
 import '../../services/chat_service.dart';
 import '../../services/currency_service.dart';
+import '../../services/notification_sounds.dart';
 import '../../services/plan_service.dart';
 import '../../services/supabase_service.dart';
 import '../../services/theme_service.dart';
@@ -23,6 +24,7 @@ import '../../widgets/legal_sheet.dart';
 import 'chat_screen.dart';
 import 'convert_account_screen.dart';
 import 'glossary_screen.dart';
+import 'notification_sounds_screen.dart';
 import 'notifications_screen.dart';
 import 'subscribe_screen.dart';
 import 'watchlist_screen.dart';
@@ -180,6 +182,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
   int? _watchlists;
   bool? _chatMuted;
   Map<String, bool>? _prefs;
+  bool _canPickSounds = false;
 
   /// The four push switches: key, label, description, icon.
   static const _switches = [
@@ -215,6 +218,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
       if (mounted) setState(() => _prefs = p);
     }).catchError((_) {
       if (mounted) setState(() => _prefs = const {'price': true, 'orders': true, 'league': true, 'news': true});
+    });
+    NotificationSounds.instance.supported().then((ok) {
+      if (mounted) setState(() => _canPickSounds = ok);
     });
     ChatService.isChatMuted().then((m) {
       if (mounted) setState(() => _chatMuted = m);
@@ -295,6 +301,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
                           onChanged: _prefs == null ? null : (v) => _setPref(key, v),
                         )),
                   ),
+                if (_canPickSounds)
+                  _item(Icons.music_note_outlined, 'Notification sounds',
+                      sub: 'Our sounds, or a song from your phone', onTap: () => _push(const NotificationSoundsScreen())),
                 _item(Icons.notifications_none_rounded, 'Notification inbox',
                     sub: 'Switched-off types still land here', onTap: () => _push(const NotificationsScreen())),
                 _item(Icons.chat_bubble_outline_rounded, 'Titans Room chat',

@@ -96,12 +96,12 @@ serve(async (req) => {
     if (value !== "") pushData[key] = value;
   }
 
-  // select("*"), not the column by name: naming channel_set before its migration
-  // has run would fail the query and stop every push.
+  // select("*"), not the columns by name: naming channel_set or sound_channels before its
+  // migration has run would fail the query and stop every push.
   const { data: tokens } = await supabase.from("push_tokens").select("*").eq("user_id", userId).eq("is_active", true);
   let pushed = 0;
   for (const t of (tokens ?? [])) {
-    const { channel, type } = channelFor(actionType, t.channel_set);
+    const { channel, type } = channelFor(actionType, t.channel_set, t.sound_channels, actionData?.tag);
     try {
       const res = await fetch(`https://fcm.googleapis.com/v1/projects/${sa.project_id}/messages:send`, {
         method: "POST", headers: { Authorization: `Bearer ${accessToken}`, "Content-Type": "application/json" },

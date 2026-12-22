@@ -34,3 +34,30 @@ Deno.test("2.1.3 gets its own channels, and the rest unchanged", () => {
     assertEquals(channelFor(t, 2), channelFor(t, 1), String(t));
   }
 });
+
+Deno.test("a sound chosen on the phone replaces only that alert's channel", () => {
+  const own = { chat: "chat_sound_abc", order_executed: "order_executed_sound_abc" };
+  assertEquals(channelFor("chat", 2, own), { channel: "chat_sound_abc", type: "chat" });
+  assertEquals(channelFor("trade", 2, own), { channel: "order_executed_sound_abc", type: "order_executed" });
+  assertEquals(channelFor("news", 2, own), channelFor("news", 2));
+});
+
+Deno.test("anything unexpected in sound_channels is ignored", () => {
+  for (const own of [undefined, null, {}, [], "x", 3, { chat: null }, { chat: 5 }, { chat: "" }, { chat: "news_sound_abc" }]) {
+    assertEquals(channelFor("chat", 2, own), channelFor("chat", 2), JSON.stringify(own));
+  }
+});
+
+Deno.test("friends chat has its own channel from set 3, and stays with chat before it", () => {
+  assertEquals(channelFor("chat", 3, {}, "friends_chat"), { channel: "friends_chat_channel_v1", type: "friends_chat" });
+  assertEquals(
+    channelFor("chat", 3, { friends_chat: "friends_chat_sound_a", chat: "chat_sound_b" }, "friends_chat"),
+    { channel: "friends_chat_sound_a", type: "friends_chat" },
+  );
+  assertEquals(channelFor("chat", 3, {}, "@everyone"), channelFor("chat", 2));
+  assertEquals(channelFor("chat", 2, {}, "friends_chat"), channelFor("chat", 2));
+  assertEquals(channelFor("chat", 1, null, "friends_chat"), channelFor("chat", 1));
+  for (const t of ["order", "league", "news", "risk_alert", "wallet", null]) {
+    assertEquals(channelFor(t, 3), channelFor(t, 2), String(t));
+  }
+});
