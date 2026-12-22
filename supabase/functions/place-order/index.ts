@@ -1,6 +1,8 @@
 import { serve } from "https://deno.land/std@0.177.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.39.7";
-import { COMMODITY_MARKET, US_MARKET } from "../_shared/us_market.ts";
+import { COMMODITY_MARKET, US_MARKET, getEurInrRate, getPkrInrRate, getUsdInrRate } from "../_shared/us_market.ts";
+import { chargesFor, quantityForAmount } from "../_shared/charges.ts";
+import { stopProblem } from "../_shared/stop_order.ts";
 // Shared session window: the old inline copy closed at 15:15, so orders placed in
 // the last 15 minutes of the session were routed to pending instead of filling.
 import { isStockOpen } from "../_shared/market_hours.ts";
@@ -33,6 +35,8 @@ function extractUnderlying(symbolRaw: string): string {
   return s;
 }
 
+const MIN_STOCK_AMOUNT = 100;
+
 serve(async (req) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: corsHeaders });
   try {
@@ -63,8 +67,14 @@ serve(async (req) => {
     let side = typeof body.side === "string" ? body.side.trim().toLowerCase() : "";
     let instrumentType = (typeof body.instrumentType === "string" && body.instrumentType.trim()) ? body.instrumentType.trim().toUpperCase() : "EQUITY";
     const isMarket = body.isMarket !== false; // default true
-    const isExitOrder = body.isExitOrder === true;
-    const qty = Number(body.quantity);
+    let isExitOrder = body.isExitOrder === true;
+    // INR to spend, charges included. The engine turns it into shares at the fill
+    // price, so the order still fits the wallet if the price moves overnight.
+    const amount = body.amount != null ? Number(body.amount) : null;
+    // SL / SL-M: the order sleeps until the price reaches this.
+    const triggerPrice = body.triggerPrice != null ? Number(body.triggerPrice) : null;
+    const clientOrderId = (typeof body.clientOrderId === "string" && body.clientOrderId.trim()) ? body.clientOrderId.trim().slice(0, 64) : null;
+    let qty = Number(body.quantity);
     const limitPrice = body.price != null ? Number(body.price) : 0;
     const optionType = typeof body.optionType === "string" ? body.optionType.trim().toUpperCase() : null;
     const strikePrice = body.strikePrice != null ? Number(body.strikePrice) : null;
@@ -73,6 +83,14 @@ serve(async (req) => {
     // --- Validate request shape ---
     if (!symbol) return json({ error: "symbol required" }, 400);
     if (side !== "buy" && side !== "sell") return json({ error: "side must be buy or sell" }, 400);
+    if (amount != null) {
+      if (instrumentType !== "EQUITY" || side !== "buy" || isExitOrder) return json({ error: "Only buy orders for shares, crypto and commodities can be placed by amount." }, 400);
+      if (!Number.isFinite(amount) || amount <= 0) return json({ error: "Enter an amount above zero." }, 400);
+      // Selling costs a flat Rs 13.50 or so, which would eat a smaller position.
+      if (market === "stock" && amount < MIN_STOCK_AMOUNT) return json({ error: `The smallest amount for Indian shares is \u20b9${MIN_STOCK_AMOUNT}.` }, 400);
+      if (!(qty > 0)) qty = 1; // replaced below, once the price is known
+    }
+    if (triggerPrice != null && instrumentType !== "EQUITY") return json({ error: "Stop-loss orders are not available for futures and options yet." }, 400);
     if (!Number.isFinite(qty) || qty <= 0) return json({ error: "quantity must be > 0" }, 400);
     if (qty > 10000000) return json({ error: "Quantity exceeds maximum allowable order size (10,000,000)" }, 400);
     if (!["EQUITY", "FUTURE", "OPTION"].includes(instrumentType)) return json({ error: "invalid instrumentType" }, 400);
@@ -89,20 +107,32 @@ serve(async (req) => {
     }
     if (instrumentType === "FUTURE" && !expiryDate) return json({ error: "expiryDate required" }, 400);
 
+    // Signed holding in this instrument: decides what is an exit, what needs cash
+    // and what a stop-loss protects.
+    let heldQty = 0;
+    if (instrumentType === "EQUITY") {
+      const { data: h, error: hErr } = await supabase.from("holdings").select("quantity")
+        .eq("user_id", userId).eq("symbol", symbol).eq("market", market).maybeSingle();
+      if (hErr) return json({ error: "Could not check your holdings. Please try again." }, 503);
+      heldQty = Number(h?.quantity ?? 0);
+    }
+    if (triggerPrice != null) {
+      if (side === "sell") {
+        if (heldQty <= 0) return json({ error: `A stop-loss sell protects shares you own, and you don't own any ${symbol}.` }, 400);
+        if (qty > heldQty + 1e-6) return json({ error: `You own ${heldQty} ${symbol}, so the stop-loss can't be for more than that.` }, 400);
+        isExitOrder = true;
+      } else if (heldQty < 0 && amount == null && qty <= -heldQty + 1e-6) {
+        isExitOrder = true;
+      }
+    }
+
     // --- Validate exit orders against real positions ---
     if (isExitOrder) {
       if (instrumentType === "EQUITY") {
-        const { data: held } = await supabase
-          .from("holdings")
-          .select("quantity")
-          .eq("user_id", userId)
-          .eq("symbol", symbol)
-          .eq("market", market)
-          .maybeSingle();
-        if (!held || Number(held.quantity) === 0) {
+        if (heldQty === 0) {
           return json({ error: `No open position in ${symbol} to exit` }, 400);
         }
-        const openQty = Number(held.quantity);
+        const openQty = heldQty;
         const maxExitQty = Math.abs(openQty);
         if (qty > maxExitQty + 1e-6) {
           return json({ error: `Exit quantity (${qty}) exceeds your open position size of ${maxExitQty}` }, 400);
@@ -222,38 +252,42 @@ serve(async (req) => {
       return json({ error: "Could not determine a price; quote unavailable. Please try again." }, 422);
     }
 
-    // --- Wallet balance pre-check for non-exit orders ---
+    if (triggerPrice != null) {
+      const problem = stopProblem(side, triggerPrice, refPrice, isMarket ? null : limitPrice);
+      if (problem) return json({ error: problem }, 400);
+      if (refPrice <= 0) return json({ error: "We couldn't get the current price, so the stop-loss was not placed. Please try again." }, 422);
+    }
+
+    // --- Rupees this order needs ---
+    // Prices are in the instrument's own currency but the wallet is rupees.
+    // Comparing the two raw let a $200 share pass on a \u20b9300 wallet, and the
+    // order then waited for cash it never had.
+    let fxRate = 1;
+    if (market === US_MARKET || market === COMMODITY_MARKET) fxRate = await getUsdInrRate();
+    else if (market === "pakistan_stock") fxRate = await getPkrInrRate();
+    else if (market === "italy_stock") fxRate = await getEurInrRate();
+    if (!(fxRate > 0)) { await refundFo(); return json({ error: "Exchange rate unavailable. Please try again." }, 503); }
+    const cfgRow = await supabase.from("charge_configurations").select("config").order("effective_from", { ascending: false }).limit(1).maybeSingle();
+    const cfg = (cfgRow.data?.config ?? {}) as Record<string, number>;
+
+    // A buy stop fills at or above its trigger, so budget for that price.
+    const planPrice = (triggerPrice != null && isMarket && side === "buy" ? triggerPrice : storedPrice) * fxRate;
+    if (amount != null) {
+      qty = quantityForAmount(cfg, market, amount, planPrice);
+      if (!(qty > 0)) return json({ error: "That amount is too small to buy any of this." }, 400);
+    }
+
+    let requiredInr = 0;
     if (!isExitOrder) {
-      const { data: prof } = await supabase
-        .from("profiles")
-        .select("wallet_balance")
-        .eq("id", userId)
-        .maybeSingle();
-      const currentWallet = Number(prof?.wallet_balance ?? 0);
-
-      let requiredCapital = 0;
-      if (instrumentType === "OPTION") {
-        if (side === "buy") {
-          // Option BUY: buyer pays 100% of the option premium. Risk is capped at premium.
-          requiredCapital = storedPrice * qty;
-        } else {
-          // Option SELL (Writing): requires initial margin (~15%).
-          requiredCapital = storedPrice * qty * 0.15;
-        }
-      } else if (instrumentType === "FUTURE") {
-        // Futures: 15% initial margin.
-        requiredCapital = storedPrice * qty * 0.15;
-      } else {
-        // Equity: 100% full value (or short intraday).
-        requiredCapital = storedPrice * qty;
-      }
-
-      if (currentWallet < requiredCapital) {
-        await refundFo();
-        return json({
-          error: `Insufficient wallet balance. Required: ₹${requiredCapital.toFixed(2)}, Available: ₹${currentWallet.toFixed(2)}`,
-        }, 400);
-      }
+      // Only the part that opens a position needs cash: selling shares you own,
+      // or buying back a short, does not.
+      const closing = side === "sell" ? Math.max(0, heldQty) : Math.max(0, -heldQty);
+      const openQty = Math.max(0, qty - closing);
+      // Option writers and futures post 15% margin; everything else pays in full.
+      const marginPct = instrumentType === "FUTURE" || (instrumentType === "OPTION" && side === "sell") ? 0.15 : 1;
+      if (amount != null) requiredInr = amount;
+      else if (openQty > 0) requiredInr = openQty * planPrice * marginPct + chargesFor(cfg, market, instrumentType, side, qty, planPrice).total_charges;
+      requiredInr = Math.round(requiredInr * 100) / 100;
     }
 
     const nseContractDate = new Date().toISOString().split("T")[0];
@@ -272,19 +306,34 @@ serve(async (req) => {
       ? { native_price: storedPrice, native_currency: "EUR" }
       : {};
 
-    const ins = await supabase.from("orders").insert({
-      user_id: userId, symbol, name, market, side, quantity: qty, price: storedPrice, total: storedPrice * qty, realized_pnl: 0.0, ...nativeCols,
+    const placed = await supabase.rpc("place_pending_order", { p_user: userId, p_order: {
+      symbol, name, market, side, quantity: qty, price: storedPrice, total: storedPrice * qty, ...nativeCols,
       // The requested limit, kept separate because the engine overwrites `price`
       // with the fill price at execution. NULL for a market order, which has no
       // requested price to preserve.
       limit_price: isMarket ? null : limitPrice,
-      status: "pending", order_type: isMarket ? "market" : "limit", instrument_type: instrumentType,
+      order_type: isMarket ? "market" : "limit", instrument_type: instrumentType,
       strike_price: instrumentType === "EQUITY" ? null : strikePrice, option_type: instrumentType === "OPTION" ? optionType : null,
       expiry_date: instrumentType === "EQUITY" ? null : expiryDate, execution_price_source: "SERVER_PLACE_ORDER",
       execution_reference_price: refPrice > 0 ? refPrice : storedPrice, nse_contract_date: nseContractDate, is_exit: isExitOrder,
-    }).select().maybeSingle();
-    if (ins.error || !ins.data) { await refundFo(); return json({ error: ins.error?.message ?? "Could not place order" }, 500); }
-    const orderId = ins.data.id;
+      trigger_price: triggerPrice, order_amount: amount, client_order_id: clientOrderId, reserved_inr: requiredInr,
+    } });
+    if (placed.error || !placed.data) { await refundFo(); return json({ error: placed.error?.message ?? "Could not place order" }, 500); }
+    if (placed.data.error === "insufficient_funds") {
+      await refundFo();
+      const wallet = Number(placed.data.wallet), reserved = Number(placed.data.reserved);
+      const setAside = reserved > 0 ? ` (\u20b9${reserved.toFixed(2)} is set aside for orders that are still waiting)` : "";
+      return json({
+        error: `Insufficient wallet balance. Required: \u20b9${requiredInr.toFixed(2)}, Available: \u20b9${Math.max(0, wallet - reserved).toFixed(2)}${setAside}`,
+      }, 400);
+    }
+    const orderId = placed.data.order_id;
+    if (placed.data.duplicate === true) {
+      // The same order again: report the first one instead of placing a second.
+      await refundFo();
+      const first = await supabase.from("orders").select("status").eq("id", orderId).maybeSingle();
+      return json({ ok: true, order_id: orderId, status: first.data?.status ?? "executed", duplicate: true });
+    }
 
     // --- Hand off to the audited execution engine (all money math lives there) ---
     let engineReport: unknown = null;
@@ -311,7 +360,9 @@ serve(async (req) => {
         // push-notification maps "order" to the ORDER EXECUTED channel, so a
         // pending order was arriving with the executed sound. The app's
         // notifications screen treats both values as tappable order alerts.
-        await supabase.from("notifications").insert({ user_id: userId, title: "Order Pending", body: `${side.toUpperCase()} ${market === "crypto" ? qty.toFixed(4) : qty.toFixed(0)} ${symbol} placed at ${ccy}${storedPrice.toFixed(2)}`, is_read: false, action_type: "order_pending", action_data: { symbol, market } });
+        const what = amount != null ? `\u20b9${amount.toFixed(0)} of ${symbol}` : `${Number(qty.toFixed(6))} ${symbol}`;
+        const when = triggerPrice != null ? `waits for ${ccy}${triggerPrice.toFixed(2)}` : `placed at ${ccy}${storedPrice.toFixed(2)}`;
+        await supabase.from("notifications").insert({ user_id: userId, title: triggerPrice != null ? "Stop-loss set" : "Order Pending", body: `${side.toUpperCase()} ${what} ${when}. It stays until it fills or you cancel it.`, is_read: false, action_type: "order_pending", action_data: { symbol, market } });
       } catch (_) { /* ignore */ }
     }
 

@@ -138,3 +138,18 @@ Deno.test("a plain sell above holdings is allowed: that is a short, not an overs
   const r = allowed(resolveEdit(order({ is_exit: false }), { quantity: 10_000 }, 0));
   assertEquals(r.quantity, 10_000);
 });
+
+// ── stop-loss and amount orders ────────────────────────────────────────────
+
+Deno.test("a trigger can only be changed on a stop order", () => {
+  assertEquals(denied(resolveEdit(order(), { triggerPrice: 90 }, 0)).status, 400);
+  assertEquals(allowed(resolveEdit(order({ trigger_price: 95 }), { triggerPrice: 90 }, 0)).triggerPrice, 90);
+});
+
+Deno.test("an untouched quantity keeps an amount order an amount order", () => {
+  const o = order({ side: "buy", quantity: 2.5, order_amount: 500 });
+  assertEquals(allowed(resolveEdit(o, { quantity: 2.5, price: 140 }, 0)).orderAmount, 500);
+  assertEquals(allowed(resolveEdit(o, { quantity: 3 }, 0)).orderAmount, null);
+  const twice = allowed(resolveEdit(o, { amount: 1000 }, 0));
+  assertEquals([twice.orderAmount, twice.quantity], [1000, 5]);
+});
