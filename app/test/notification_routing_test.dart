@@ -52,6 +52,10 @@ void main() {
       category: NotificationCategory.chat,
       channelId: 'chat_channel_v2',
     ),
+    'friends_chat': (
+      category: NotificationCategory.friendsChat,
+      channelId: 'friends_chat_channel_v1',
+    ),
     'league': (
       category: NotificationCategory.league,
       channelId: 'league_channel_v1',
@@ -149,6 +153,8 @@ void main() {
       ('chat_channel_v1', 'chat'),
     });
     expect(ts, contains('>= ${NotificationService.channelSet}'));
+    // The ids setSound() makes for people's own sounds.
+    expect(ts, contains(r'${usual.type}_sound_'));
   });
 
   group('sounds', () {

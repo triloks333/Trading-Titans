@@ -54,6 +54,20 @@
         <meta-data
             android:name="com.google.firebase.messaging.default_notification_icon"
             android:resource="@drawable/ic_notification" />
+        <!-- Where a push goes when it names a channel this phone no longer has, such
+             as one sent just before the person changed that alert's sound. Without
+             it, Android files the push under "Miscellaneous", with no pop-up. -->
+        <meta-data
+            android:name="com.google.firebase.messaging.default_notification_channel_id"
+            android:value="broadcast_channel_v1" />
+        <!-- Serves people's own notification sounds to the system, which plays them
+             while the app is closed. Read only; see SoundClipProvider for why it is
+             exported. -->
+        <provider
+            android:name=".SoundClipProvider"
+            android:authorities="${applicationId}.sounds"
+            android:exported="true"
+            android:grantUriPermissions="true" />
     </application>
     <!-- Required to query activities that can process text, see:
          https://developer.android.com/training/package-visibility and
