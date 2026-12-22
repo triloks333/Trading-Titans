@@ -10,6 +10,7 @@ class WhatsNewRelease {
     required this.headline,
     required this.summary,
     this.image,
+    this.clip,
     this.improved = const [],
     this.fixed = const [],
   });
@@ -23,6 +24,11 @@ class WhatsNewRelease {
   /// Optional 16:9 picture in `assets/whats_new/`. Without one the screen draws
   /// a plain branded panel.
   final String? image;
+
+  /// Optional silent clip that plays over [image] and repeats: an animated WebP
+  /// in `assets/whats_new/`, 16:9 and under 1 MB. How to make one:
+  /// docs/release-notes.md. [image] stays required with it, as the backup.
+  final String? clip;
   final List<String> improved;
   final List<String> fixed;
 }
