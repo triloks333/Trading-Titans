@@ -9,6 +9,15 @@ the **first** `### Play Store` block below and writes it to
 file will arm the update prompt with the *previous* release's changelog. Add the
 entry here, at the top, before arming.
 
+The What's New screen people see after updating has its own copy inside the app:
+add the new version at the top of `app/lib/core/whats_new.dart` (headline, summary,
+Improved, Fixed, release date, and a 16:9 picture in `app/assets/whats_new/` if
+there is one). A test fails when the pubspec version has no entry.
+
+From 2.1.3 on, an update is optional: Home shows an Update button as soon as Google
+Play has a newer version for that phone, without arming anything. Arming still
+matters for people on 2.1.2 and older, whose installed app shows the blocking popup.
+
 ---
 
 ## 2.1.3 (versionCode 73)
@@ -16,6 +25,8 @@ entry here, at the top, before arming.
 Built on 2.1.2 (72). Fix: the order screen no longer crashes when you trade an option or future you already hold (commit f3b2cec, health thread). Day 6 of the 100-ideas plan: empty screens get one action (idea 7: Watchlist "Find stocks", Notifications "Explore markets", What-If search "Clear search"), and a Home card asks guests to add an email, with the Titans Cup as the reason (idea 9). Minimum version stays 2.0.9.
 
 Also in this version: items 1 to 9 of the 22 Dec list. Orders wait until they fill or are cancelled, buy by amount (part shares), quick amounts and real stop-losses (PR #51); correct option profit (PR #50); payments that get cut off are picked up again (PR #48); chat alerts only for mentions and replies (PR #49). The server side of #49 and #51 has been live since 22 Dec, with `stop_loss_enabled` on.
+
+The update popup is gone: Home shows an optional Update button that downloads through Google Play and restarts the app, then a What's New screen opens once.
 
 ### Play Store "What's new" (paste this)
 

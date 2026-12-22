@@ -30,10 +30,12 @@ import 'screens/main/convert_account_screen.dart';
 import 'package:firebase_analytics/firebase_analytics.dart';
 import 'services/price_store.dart';
 import 'core/unknown_route_sink.dart';
+import 'core/whats_new.dart';
 
 Future<void> main() async {
   ChurnTelemetryService.processStart = DateTime.now();
   WidgetsFlutterBinding.ensureInitialized();
+  await skipWhatsNewOnFreshInstall(); // First: it looks for empty preferences.
   await Supabase.initialize(
     url: supabaseUrl,
     anonKey: supabaseAnonKey,
