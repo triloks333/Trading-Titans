@@ -22,7 +22,7 @@ matters for people on 2.1.2 and older, whose installed app shows the blocking po
 
 ## 2.1.4 (versionCode 74)
 
-Built on 2.1.3 (73). Option prices and F&O positions (PR #57): estimates start from the last NSE close of each strike instead of one flat volatility, so they no longer stick at ₹0.05; Portfolio shows the full contract, lots and average price; the option chart draws the option. SENSEX options keep the old estimate. The price change only shows once the server side of #57 is live and `option_vols_enabled` is on, so check both before publishing. Titans Cup (PR #56): full market list, US stocks from the contest starting Mon 28 Dec, live My trades, everyone on the leaderboard; its server side has been live since 22 Dec. Optional update: leave the popup unarmed and the minimum version at 2.0.9.
+Built on 2.1.3 (73). Option prices and F&O positions (PR #57): estimates start from the last NSE close of each strike instead of one flat volatility, so they no longer stick at ₹0.05; Portfolio shows the full contract, lots and average price; the option chart draws the option. SENSEX options keep the old estimate. The price change only shows once the server side of #57 is live and `option_vols_enabled` is on, so turn the flag on as soon as 2.1.4 is out. Titans Cup (PR #56): full market list, US stocks from the contest starting Mon 28 Dec, live My trades, everyone on the leaderboard; its server side has been live since 22 Dec. Optional update: leave the popup unarmed and the minimum version at 2.0.9.
 
 ### Play Store "What's new" (paste this)
 
