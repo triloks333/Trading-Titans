@@ -41,7 +41,7 @@ class WhatsNewDialog extends StatelessWidget {
             child: SingleChildScrollView(
               padding: const EdgeInsets.fromLTRB(AppSpacing.lg, 0, AppSpacing.lg, AppSpacing.lg),
               child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                _picture(r),
+                _picture(context, r),
                 const SizedBox(height: AppSpacing.lg),
                 Text(r.headline, style: AppFonts.sans(size: 20, weight: FontWeight.w700, color: AppColors.ink, height: 1.25)),
                 const SizedBox(height: AppSpacing.sm),
@@ -84,13 +84,30 @@ class WhatsNewDialog extends StatelessWidget {
     );
   }
 
-  Widget _picture(WhatsNewRelease r) => ClipRRect(
+  Widget _picture(BuildContext context, WhatsNewRelease r) => ClipRRect(
         borderRadius: BorderRadius.circular(AppRadius.lg),
         child: AspectRatio(
           aspectRatio: 16 / 9,
-          child: r.image == null
-              ? _panel()
-              : Image.asset(r.image!, fit: BoxFit.cover, excludeFromSemantics: true, errorBuilder: (_, _, _) => _panel()),
+          child: Stack(fit: StackFit.expand, children: [
+            r.image == null
+                ? _panel()
+                : Image.asset(r.image!, fit: BoxFit.cover, excludeFromSemantics: true, errorBuilder: (_, _, _) => _panel()),
+            // The clip fades in over the picture once it is ready. People who turn
+            // animations off, or whose phone can't open it, keep the picture.
+            if (r.clip != null && !MediaQuery.disableAnimationsOf(context))
+              Image.asset(
+                r.clip!,
+                key: const Key('whats_new_clip'),
+                fit: BoxFit.cover,
+                excludeFromSemantics: true,
+                frameBuilder: (_, child, frame, _) => AnimatedOpacity(
+                  opacity: frame == null ? 0 : 1,
+                  duration: const Duration(milliseconds: 250),
+                  child: child,
+                ),
+                errorBuilder: (_, _, _) => const SizedBox.shrink(),
+              ),
+          ]),
         ),
       );
 
