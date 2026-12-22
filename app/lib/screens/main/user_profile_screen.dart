@@ -1,15 +1,19 @@
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
+import 'package:provider/provider.dart';
 
 import '../../core/theme.dart';
 import '../../models/challenge.dart';
 import '../../services/avatar_store.dart';
 import '../../services/churn_telemetry_service.dart';
+import '../../services/auth_service.dart';
 import '../../services/contest_service.dart' show badgeLabel;
+import '../../services/friends_service.dart';
 import '../../services/supabase_service.dart';
 import '../../widgets/auth_kit.dart';
 import '../../widgets/chat_image_viewer.dart';
 import '../../widgets/error_state.dart';
+import '../../widgets/friend_button.dart';
 import '../../widgets/plan_badge.dart';
 import '../../widgets/profile_photo_sheet.dart';
 import '../../widgets/titan_avatar.dart';
@@ -49,20 +53,15 @@ class _UserProfileScreenState extends State<UserProfileScreen> {
   Map<String, dynamic>? _p;
   bool _loading = true;
   bool _busy = false;
-  bool _viewerIsAdmin = false;
+  // Known only after a change made from the menu; the button looks itself up otherwise.
+  FriendStatus? _friend;
+  int _friendVersion = 0;
   Object? _error;
 
   @override
   void initState() {
     super.initState();
     _load();
-    if (widget.isAdminViewer != null) {
-      _viewerIsAdmin = widget.isAdminViewer!;
-    } else {
-      SupabaseService().isAdminUser().then((v) {
-        if (mounted) setState(() => _viewerIsAdmin = v);
-      });
-    }
   }
 
   Future<void> _load() async {
@@ -76,6 +75,7 @@ class _UserProfileScreenState extends State<UserProfileScreen> {
   }
 
   int _n(String key) => (_p?[key] as num?)?.toInt() ?? 0;
+  bool get _viewerIsAdmin => widget.isAdminViewer ?? context.read<AuthService>().user?.isAdmin == true;
   bool get _isMe => _p?['is_me'] == true;
   String get _name => _p?['name'] as String? ?? 'Titan';
 
@@ -130,6 +130,32 @@ class _UserProfileScreenState extends State<UserProfileScreen> {
       if (mounted) _say('Reported. Thanks, an admin will take a look.');
     } catch (e) {
       if (mounted) _say("That report couldn't be sent. Try again later.");
+    }
+  }
+
+  Future<void> _block() async {
+    final yes = await showDialog<bool>(
+      context: context,
+      builder: (dialog) => AlertDialog(
+        title: Text('Block $_name?'),
+        content: const Text("You won't see each other's messages, and they can't send you a friend request."),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(dialog, false), child: const Text('Cancel')),
+          TextButton(
+            onPressed: () => Navigator.pop(dialog, true),
+            style: TextButton.styleFrom(foregroundColor: AppColors.bear),
+            child: const Text('Block'),
+          ),
+        ],
+      ),
+    );
+    if (yes != true) return;
+    ChurnTelemetryService.instance.recordButtonTap('profile_block');
+    try {
+      final status = await FriendsService.instance.block(widget.userId);
+      if (mounted) setState(() => (_friend = status, _friendVersion++));
+    } on FriendsException catch (e) {
+      if (mounted) _say(e.message);
     }
   }
 
@@ -205,6 +231,7 @@ class _UserProfileScreenState extends State<UserProfileScreen> {
         icon: Icon(Icons.more_vert_rounded, color: AppColors.ink),
         onSelected: (run) => run(),
         itemBuilder: (_) => [
+          if (_friend != FriendStatus.blocked) PopupMenuItem(value: _block, child: const Text('Block')),
           PopupMenuItem(value: _report, child: const Text('Report profile')),
           if (_viewerIsAdmin && p['avatar_path'] != null) ...[
             PopupMenuItem(value: () => _adminRemove(block: false), child: const Text('Remove photo (admin)')),
@@ -299,24 +326,32 @@ class _UserProfileScreenState extends State<UserProfileScreen> {
 
   Widget _actions(Map<String, dynamic> p) {
     final following = p['following'] == true;
-    final Widget? child;
     if (_isMe) {
-      child = Text('This is how other members see you.', textAlign: TextAlign.center, style: AppText.bodySmall);
-    } else if (following || p['shares_trades'] == true) {
-      child = OutlinedButton.icon(
-        onPressed: _busy ? null : _toggleFollow,
-        icon: Icon(following ? Icons.notifications_active_outlined : Icons.notifications_none_rounded, size: 18),
-        label: Text(following ? 'Following trades' : 'Follow trades (Pro)'),
+      return Padding(
+        padding: const EdgeInsets.only(bottom: AppSpacing.lg),
+        child: Text('This is how other members see you.', textAlign: TextAlign.center, style: AppText.bodySmall),
       );
-    } else {
-      child = null;
     }
-    return child == null
-        ? const SizedBox.shrink()
-        : Padding(
-            padding: const EdgeInsets.only(bottom: AppSpacing.lg),
-            child: SizedBox(width: double.infinity, child: child),
-          );
+    return Column(children: [
+      FriendButton(
+        key: ValueKey(_friendVersion),
+        userId: widget.userId,
+        name: _name,
+        initial: _friend,
+        onChanged: (s) => setState(() => _friend = s),
+      ),
+      // Following is separate from friendship: it is the Pro feature that shows trades.
+      if (following || p['shares_trades'] == true) ...[
+        const SizedBox(height: AppSpacing.sm),
+        OutlinedButton.icon(
+          style: OutlinedButton.styleFrom(minimumSize: const Size.fromHeight(48)),
+          onPressed: _busy ? null : _toggleFollow,
+          icon: Icon(following ? Icons.notifications_active_outlined : Icons.notifications_none_rounded, size: 18),
+          label: Text(following ? 'Following trades' : 'Follow trades (Pro)'),
+        ),
+      ],
+      const SizedBox(height: AppSpacing.lg),
+    ]);
   }
 
   Widget _card({required Widget child}) => Container(
@@ -343,14 +378,17 @@ class _UserProfileScreenState extends State<UserProfileScreen> {
     }
     return _card(
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        Row(crossAxisAlignment: CrossAxisAlignment.end, children: [
-          Text(rate, style: AppText.valueLarge),
-          const SizedBox(width: AppSpacing.sm),
-          Padding(padding: const EdgeInsets.only(bottom: 6), child: Text('win rate', style: AppText.body)),
-          const Spacer(),
-          if (recent != null)
-            Padding(padding: const EdgeInsets.only(bottom: 6), child: Text('$recent last 30 days', style: AppText.bodySmall)),
-        ]),
+        // Wraps rather than overflows on small phones and with large text.
+        SizedBox(
+          width: double.infinity,
+          child: Wrap(alignment: WrapAlignment.spaceBetween, crossAxisAlignment: WrapCrossAlignment.center, spacing: AppSpacing.md, children: [
+            Text.rich(TextSpan(children: [
+              TextSpan(text: rate, style: AppText.valueLarge),
+              TextSpan(text: '  win rate', style: AppText.body),
+            ])),
+            if (recent != null) Text('$recent last 30 days', style: AppText.bodySmall),
+          ]),
+        ),
         const SizedBox(height: AppSpacing.md),
         _bar([(won, AppColors.bull), (closed - won, AppColors.bear)]),
         const SizedBox(height: AppSpacing.sm),

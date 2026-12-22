@@ -11,7 +11,9 @@ import '../../widgets/contest_trade_sheet.dart';
 import '../../widgets/error_state.dart';
 import '../../widgets/price_freshness_note.dart';
 import '../../widgets/skeleton.dart';
+import '../../widgets/titan_avatar.dart';
 import 'contest_market_screen.dart';
+import 'user_profile_screen.dart';
 
 /// The Titans Cup: header with countdown, join or your entry, then the
 /// leaderboard, your trades and the rules. Pushed on its own, or drawn inside
@@ -421,6 +423,8 @@ class _ContestScreenState extends State<ContestScreen> {
               }),
               const SizedBox(width: AppSpacing.sm),
               SizedBox(width: 28, child: Text('#${r['rank']}', style: AppFonts.mono(size: 13, weight: FontWeight.w600, color: AppColors.ink))),
+              TitanAvatar(userId: r['user_id'] as String?, name: r['name'] as String?, size: 28, onTap: _profileOf(r)),
+              const SizedBox(width: AppSpacing.sm),
               Expanded(child: Text('${r['name'] ?? 'Titan'}${r['is_me'] == true ? ' (you)' : ''}', style: AppText.bodyBold, overflow: TextOverflow.ellipsis)),
               Text(contestPct(r['return_pct'] as num?), style: AppFonts.mono(size: 13, weight: FontWeight.w600, color: ((r['return_pct'] as num?) ?? 0) >= 0 ? AppColors.bull : AppColors.bear)),
             ]),
@@ -468,6 +472,12 @@ class _ContestScreenState extends State<ContestScreen> {
     ];
   }
 
+  /// Opens a player's profile. Null (not tappable) until the server sends who they are.
+  VoidCallback? _profileOf(Map<String, dynamic> r) {
+    final id = r['user_id'] as String?;
+    return id == null ? null : () => openUserProfile(context, id);
+  }
+
   Widget _boardRow(Map<String, dynamic> r) {
     final rank = (r['rank'] as num?)?.toInt();
     final isMe = r['is_me'] == true;
@@ -477,7 +487,9 @@ class _ContestScreenState extends State<ContestScreen> {
     final trades = (r['trades'] as num?)?.toInt() ?? 0;
     final tradesText = trades == 1 ? '1 trade' : '$trades trades';
     final badge = badgeLabel(r['badge'] as String?);
-    return Container(
+    return InkWell(
+      onTap: _profileOf(r),
+      child: Container(
       color: isMe ? AppColors.goldPale : null,
       padding: const EdgeInsets.symmetric(horizontal: AppSpacing.lg, vertical: 10),
       child: Row(children: [
@@ -485,6 +497,8 @@ class _ContestScreenState extends State<ContestScreen> {
           width: 36,
           child: Text(rank == null ? '–' : '#$rank', style: AppFonts.mono(size: 13, weight: FontWeight.w600, color: rank != null && rank <= 3 ? AppColors.titanGold : AppColors.ink3)),
         ),
+        TitanAvatar(userId: r['user_id'] as String?, name: r['name'] as String?),
+        const SizedBox(width: AppSpacing.md),
         Expanded(
           child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
             Text(isMe ? '${r['name'] ?? 'Titan'} (you)' : '${r['name'] ?? 'Titan'}', style: AppText.bodyBold, overflow: TextOverflow.ellipsis),
@@ -499,6 +513,7 @@ class _ContestScreenState extends State<ContestScreen> {
           Text(cupMoney(live?.equity ?? (r['equity'] as num?) ?? 0), style: AppText.bodySmall),
         ]),
       ]),
+      ),
     );
   }
 

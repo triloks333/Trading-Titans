@@ -15,6 +15,7 @@ import 'notification_service.dart';
 import 'firebase_service.dart';
 import 'analytics_service.dart';
 import 'churn_telemetry_service.dart';
+import 'profile_photo_service.dart';
 import 'diagnostics_service.dart';
 import 'package:firebase_analytics/firebase_analytics.dart';
 import 'package:firebase_crashlytics/firebase_crashlytics.dart';
@@ -702,6 +703,9 @@ class AuthService extends ChangeNotifier {
     try {
       final user = _supabase.client.auth.currentUser;
       if (user == null) return;
+
+      // Stored files don't go with the account, so the photo is deleted first.
+      await ProfilePhotoService.deleteFiles();
 
       // Invoke server RPC which cascades deletion
       await _supabase.client.rpc('delete_user_account');
