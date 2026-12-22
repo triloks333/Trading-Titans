@@ -26,6 +26,7 @@ void main() {
     final pubspec = File('pubspec.yaml').readAsLinesSync().firstWhere((l) => l.startsWith('version:'));
     expect(whatsNewReleases.first.version, pubspec.split(':')[1].trim().split('+').first,
         reason: 'add the new version to lib/core/whats_new.dart');
+    expect(whatsNewReleases.first.image, isNotNull, reason: 'show the biggest change, not the crown');
     for (final r in whatsNewReleases) {
       if (r.image != null) expect(File(r.image!).existsSync(), isTrue, reason: r.image);
     }
