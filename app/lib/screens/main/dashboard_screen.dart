@@ -26,6 +26,7 @@ import '../../services/theme_service.dart';
 import '../../widgets/auth_kit.dart';
 import '../../widgets/price_freshness_note.dart';
 import '../../widgets/home_cup_card.dart';
+import '../../widgets/home_update_card.dart';
 import '../../widgets/home_news_section.dart';
 import '../../widgets/muhurat_card.dart';
 import '../../widgets/skeleton.dart';
@@ -348,6 +349,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
         bottom: false,
         child: Column(children: [
           _header(),
+          const HomeUpdateCard(),
           Expanded(
             child: RefreshIndicator(
               onRefresh: _load,

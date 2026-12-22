@@ -93,7 +93,7 @@ List<String> parseReleaseNotes(String notes) => notes
 /// Opens the store link. `true` only on a successful launch; an unparseable
 /// url, `launchUrl` returning false, or a thrown error all yield `false` so the
 /// caller keeps the prompt up and says so.
-Future<bool> _openStore(String url) async {
+Future<bool> openStore(String url) async {
   final uri = Uri.tryParse(url);
   // Uri.tryParse('') is an empty Uri, not null; a schemeless link can't open a store.
   if (uri == null || !uri.hasScheme) return false;
@@ -104,13 +104,13 @@ Future<bool> _openStore(String url) async {
   }
 }
 
-void _showStoreError(BuildContext context) {
+void showStoreError(BuildContext context) {
   ScaffoldMessenger.of(context).showSnackBar(
     const SnackBar(content: Text('Couldn\'t open the store. Please try again.')),
   );
 }
 
-/// Brand-blue header shared by both update prompts: icon tile, eyebrow, title
+/// Brand-blue header of the hard update gate: icon tile, eyebrow, title
 /// and a "v2.0.4 → v2.0.5" chip. Either version may be empty (first fetch not
 /// back yet, or PackageInfo unreadable); the chip shrinks to what is known.
 class _UpdateHero extends StatelessWidget {
@@ -228,9 +228,8 @@ class _UpdateHero extends StatelessWidget {
 /// label such as "New:" is lifted into a tag so headline features stand out.
 class _ReleaseNotesCard extends StatelessWidget {
   final List<String> lines;
-  final double? maxHeight;
 
-  const _ReleaseNotesCard({required this.lines, this.maxHeight});
+  const _ReleaseNotesCard({required this.lines});
 
   static final _tagPattern = RegExp(r'^([A-Za-z]{2,10}):\s+(.+)$');
 
@@ -253,12 +252,7 @@ class _ReleaseNotesCard extends StatelessWidget {
             borderRadius: BorderRadius.circular(AppRadius.lg),
             border: Border.all(color: AppColors.birch),
           ),
-          child: maxHeight == null
-              ? list
-              : ConstrainedBox(
-                  constraints: BoxConstraints(maxHeight: maxHeight!),
-                  child: SingleChildScrollView(child: list),
-                ),
+          child: list,
         ),
       ],
     );
@@ -422,10 +416,10 @@ class _HardUpdateScreenState extends State<HardUpdateScreen> {
   /// shown; the gate is never dismissed by this control (R8.5, R8.6).
   Future<void> _launchUpdate() async {
     setState(() => _busy = true);
-    final launched = await _openStore(widget.updateUrl);
+    final launched = await openStore(widget.updateUrl);
     if (!mounted) return;
     setState(() => _busy = false);
-    if (!launched) _showStoreError(context);
+    if (!launched) showStoreError(context);
   }
 
   @override
@@ -482,116 +476,9 @@ class _HardUpdateScreenState extends State<HardUpdateScreen> {
   }
 }
 
-/// The in-app update prompt shown over the home screen when
-/// `min_supported_version <= installed < latest_version`.
-///
-/// Kept blocking (no back, no barrier tap, no "later"), as it has been since
-/// 1.2.11: the only way forward is the store.
-class SoftUpdateDialog extends StatefulWidget {
-  final String updateUrl;
-  final String releaseNotes;
-  final String latestVersion;
-  final String currentVersion;
-  final VoidCallback onDismiss;
-
-  const SoftUpdateDialog({
-    super.key,
-    required this.updateUrl,
-    required this.releaseNotes,
-    required this.onDismiss,
-    this.latestVersion = '',
-    this.currentVersion = '',
-  });
-
-  @override
-  State<SoftUpdateDialog> createState() => _SoftUpdateDialogState();
-}
-
-class _SoftUpdateDialogState extends State<SoftUpdateDialog> {
-  bool _busy = false;
-
-  /// Opens the store link. The dialog stays up either way; on failure the
-  /// user is told and can try again (R9.4).
-  Future<void> _onUpdatePressed() async {
-    ChurnTelemetryService.instance.recordButtonTap('global_soft_update_now_btn');
-    setState(() => _busy = true);
-    final launched = await _openStore(widget.updateUrl);
-    if (!mounted) return;
-    setState(() => _busy = false);
-    if (!launched) _showStoreError(context);
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final notes = parseReleaseNotes(widget.releaseNotes);
-    const radius = AppRadius.xl + 4;
-
-    return PopScope(
-      canPop: false,
-      child: TweenAnimationBuilder<double>(
-        tween: Tween(begin: 0, end: 1),
-        duration: const Duration(milliseconds: 320),
-        curve: Curves.easeOutCubic,
-        builder: (context, t, child) => Opacity(
-          opacity: t,
-          child: Transform.scale(scale: 0.94 + 0.06 * t, child: child),
-        ),
-        child: Dialog(
-          insetPadding: const EdgeInsets.symmetric(horizontal: 20, vertical: 24),
-          backgroundColor: AppColors.pureWhite,
-          surfaceTintColor: Colors.transparent,
-          clipBehavior: Clip.antiAlias,
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(radius),
-            side: BorderSide(color: AppColors.birch),
-          ),
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 420),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                _UpdateHero(
-                  eyebrow: 'New update',
-                  title: 'A better Trading Titans is ready',
-                  currentVersion: widget.currentVersion,
-                  latestVersion: widget.latestVersion,
-                  radius: BorderRadius.zero,
-                ),
-                Flexible(
-                  child: SingleChildScrollView(
-                    padding: const EdgeInsets.fromLTRB(20, 18, 20, 0),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        Text(
-                          'Update now to keep trading with the newest markets and fixes.',
-                          style: AppFonts.sans(size: 14.5, color: AppColors.ink3, height: 1.5),
-                        ),
-                        if (notes.isNotEmpty) ...[
-                          const SizedBox(height: 16),
-                          _ReleaseNotesCard(lines: notes, maxHeight: 210),
-                        ],
-                      ],
-                    ),
-                  ),
-                ),
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(20, 18, 20, 18),
-                  child: _UpdateActions(busy: _busy, onPressed: _onUpdatePressed),
-                ),
-              ],
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-}
-
 /// Asks the user to rate the app on the Play Store.
 ///
-/// Deliberately shaped like [SoftUpdateDialog]: two choices, the store launch
+/// Two choices: the store launch
 /// can fail without losing the dialog, and the "later" branch hands the snooze
 /// back to the caller rather than persisting it here.
 ///
