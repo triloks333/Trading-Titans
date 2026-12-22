@@ -32,6 +32,22 @@ class WhatsNewRelease {
 /// describes the version that is actually installed and works offline.
 const whatsNewReleases = <WhatsNewRelease>[
   WhatsNewRelease(
+    version: '2.1.4',
+    date: 'December 22, 2026',
+    headline: 'US stocks are coming to the Titans Cup',
+    summary: 'Pick from the full market list, and watch your Cup trades move live. US stocks join on Monday, December 28.',
+    improved: [
+      'Titans Cup: browse every NSE share and coin in one list, plus US stocks from December 28',
+      'Titans Cup: My trades updates by itself, with Buy and Sell on every holding',
+      'Titans Cup: the leaderboard shows everyone who joined',
+      'Portfolio shows the full option name, your lots and your average price',
+      'The option chart now shows the option itself, not the share',
+    ],
+    fixed: [
+      'NSE option prices no longer get stuck at ₹0.05: they start from the last market close and move with the share',
+    ],
+  ),
+  WhatsNewRelease(
     version: '2.1.3',
     date: 'December 22, 2026',
     headline: 'Trading just got a lot smoother',
