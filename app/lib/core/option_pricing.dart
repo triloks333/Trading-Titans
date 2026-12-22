@@ -144,6 +144,32 @@ class OptionPricing {
     return _blackScholes(optionType, spot, strike, tYears, sig);
   }
 
+  /// Volatility the order engine fills options at (execute-pending-orders). An
+  /// open position is marked at the same one, or it shows a gain or loss the
+  /// moment it is opened that no exit would ever pay.
+  static const double _sigmaFill = 0.25;
+
+  /// What one unit of an open F&O position is worth now, given the price of the
+  /// share or index it is written on ([spot]), never of the contract itself.
+  ///
+  /// Without a usable [spot] the position is held at [entryPrice], so it shows
+  /// no gain or loss. Pricing a put off a missing (zero) spot would value it at
+  /// its full strike.
+  static double positionMark({
+    required String instrumentType,
+    required String optionType,
+    required double strike,
+    required double? spot,
+    required double daysToExpiry,
+    required double entryPrice,
+  }) {
+    if (spot == null || !spot.isFinite || spot <= 0) return entryPrice;
+    if (instrumentType == 'FUTURE') return futurePrice(spot: spot, daysToExpiry: daysToExpiry);
+    if (strike <= 0) return entryPrice;
+    return optionPremium(
+        optionType: optionType, spot: spot, strike: strike, daysToExpiry: daysToExpiry, sigma: _sigmaFill);
+  }
+
   /// Estimated futures price = spot adjusted by the cost-of-carry to expiry.
   static double futurePrice({
     required double spot,

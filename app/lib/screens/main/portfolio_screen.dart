@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../../core/symbols.dart';
 import '../../core/theme.dart';
 import '../../core/app_constants.dart';
+import '../../core/fo_symbol.dart';
 import '../../core/market_hours.dart';
 import '../../core/money.dart';
 import '../../core/option_pricing.dart';
@@ -36,6 +37,13 @@ import '../../widgets/reaction_snack_bar.dart';
 double ltpDayChangePct(Holding h) {
   final prev = h.isNativeCurrency ? (h.nativePreviousClose ?? 0) : h.previousClose;
   return prev > 0 ? (h.displayCurrentPrice - prev) / prev * 100 : 0;
+}
+
+/// Profit the server booked for the exit that just happened, or null when no new
+/// closing order was filled ([after] is missing or is the one already there).
+({double pnl, double? pnlPct})? bookedResult({required Order? before, required Order? after, required double capital}) {
+  if (after == null || after.id == before?.id) return null;
+  return (pnl: after.realizedPnl, pnlPct: capital > 0 ? after.realizedPnl / capital * 100 : null);
 }
 
 class PortfolioScreen extends StatefulWidget {
@@ -113,33 +121,7 @@ class _PortfolioScreenState extends State<PortfolioScreen> {
       await auth.refreshUser();
       
       // Fetch quotes for all required symbols (using underlying symbols for options and futures)
-      final uniqueSymbols = <String>{};
-      for (final h in holdingsData) {
-        if (h.instrumentType == 'OPTION' && h.symbol.contains('-')) {
-          uniqueSymbols.add(h.symbol.split('-')[0]);
-        } else if (h.instrumentType == 'FUTURE') {
-          String underlying = h.symbol;
-          if (h.symbol.contains(' ')) {
-            underlying = h.symbol.split(' ')[0];
-          }
-          uniqueSymbols.add(underlying);
-        } else {
-          uniqueSymbols.add(h.symbol);
-        }
-      }
-      for (final p in foPositionsData) {
-        if (p.instrumentType == 'OPTION' && p.symbol.contains('-')) {
-          uniqueSymbols.add(p.symbol.split('-')[0]);
-        } else if (p.instrumentType == 'FUTURE') {
-          String underlying = p.symbol;
-          if (p.symbol.contains(' ')) {
-            underlying = p.symbol.split(' ')[0];
-          }
-          uniqueSymbols.add(underlying);
-        } else {
-          uniqueSymbols.add(p.symbol);
-        }
-      }
+      final uniqueSymbols = _underlyingsOf(holdingsData, foPositionsData);
 
       _priced = uniqueSymbols;
       final quoteMap = await _fetchQuoteMap(uniqueSymbols);
@@ -182,33 +164,7 @@ class _PortfolioScreenState extends State<PortfolioScreen> {
       final foPositionsData = await _supabase.getFoPositions();
       await auth.refreshUser();
       
-      final uniqueSymbols = <String>{};
-      for (final h in holdingsData) {
-        if (h.instrumentType == 'OPTION' && h.symbol.contains('-')) {
-          uniqueSymbols.add(h.symbol.split('-')[0]);
-        } else if (h.instrumentType == 'FUTURE') {
-          String underlying = h.symbol;
-          if (h.symbol.contains(' ')) {
-            underlying = h.symbol.split(' ')[0];
-          }
-          uniqueSymbols.add(underlying);
-        } else {
-          uniqueSymbols.add(h.symbol);
-        }
-      }
-      for (final p in foPositionsData) {
-        if (p.instrumentType == 'OPTION' && p.symbol.contains('-')) {
-          uniqueSymbols.add(p.symbol.split('-')[0]);
-        } else if (p.instrumentType == 'FUTURE') {
-          String underlying = p.symbol;
-          if (p.symbol.contains(' ')) {
-            underlying = p.symbol.split(' ')[0];
-          }
-          uniqueSymbols.add(underlying);
-        } else {
-          uniqueSymbols.add(p.symbol);
-        }
-      }
+      final uniqueSymbols = _underlyingsOf(holdingsData, foPositionsData);
 
       _priced = uniqueSymbols;
       final quoteMap = await _fetchQuoteMap(uniqueSymbols);
@@ -223,6 +179,13 @@ class _PortfolioScreenState extends State<PortfolioScreen> {
       }
     } catch (_) {}
   }
+
+  /// Every symbol whose price is needed: shares as they are, and for F&O the
+  /// underlying, never the contract.
+  static Set<String> _underlyingsOf(List<Holding> holdings, List<FoPosition> fo) => {
+        for (final h in holdings) h.isEquity ? h.symbol : foUnderlying(h.symbol),
+        for (final p in fo) underlyingOf(p),
+      };
 
   /// Fetches quotes for all [uniqueSymbols] (treated as stock underlyings) in a
   /// single batched server-cache read (with live fallback), then maps each by
@@ -243,46 +206,39 @@ class _PortfolioScreenState extends State<PortfolioScreen> {
     return quoteMap;
   }
 
+  Quote? _underlyingQuote(FoPosition p) {
+    final u = underlyingOf(p);
+    return _quotes[MarketService.normalizeSymbol(u, 'stock')] ?? _quotes[u];
+  }
+
   /// Spot price per underlying of the open F&O positions, for the risk screen.
   Map<String, double> _spotMap() {
     final out = <String, double>{};
     for (final p in _foPositions) {
-      final u = underlyingOf(p);
-      final q = _quotes[MarketService.normalizeSymbol(u, 'stock')] ?? _quotes[u];
-      if (q != null && q.price > 0) out[u] = q.price;
+      final q = _underlyingQuote(p);
+      if (q != null && q.price > 0) out[underlyingOf(p)] = q.price;
     }
     return out;
   }
 
   // Helper to estimate F&O position price
   double _estimateFoPrice(FoPosition pos) {
-    final underlyingSymbol = (pos.instrumentType == 'OPTION' && pos.symbol.contains('-'))
-        ? pos.symbol.split('-')[0]
-        : (pos.instrumentType == 'FUTURE' && pos.symbol.contains(' '))
-            ? pos.symbol.split(' ')[0]
-            : pos.symbol;
-    final normUnderlying = MarketService.normalizeSymbol(underlyingSymbol, 'stock');
-    final spotQuote = _quotes[normUnderlying] ?? _quotes[underlyingSymbol];
-    if (spotQuote == null || spotQuote.price <= 0) return pos.avgEntryPrice;
-    final spotPrice = spotQuote.price;
-
     // Valued at the session close while the market is shut, not at the wall clock.
     // THIS is the line behind "P&L keeps increasing after hours": carry and theta
     // both shrink as expiry approaches, so a live clock repriced the position every
     // hour with nothing trading. This screen had its OWN copy of the calculation, so
     // fixing supabase_service alone did not fix what the Portfolio tab displayed.
-    final daysLeft = MarketHours.daysToExpiry(pos.expiry);
-    if (pos.instrumentType == 'FUTURE') {
-      return OptionPricing.futurePrice(spot: spotPrice, daysToExpiry: daysLeft);
-    } else {
-      return OptionPricing.optionPremium(
-        optionType: pos.optionType,
-        spot: spotPrice,
-        strike: pos.strikePrice,
-        daysToExpiry: daysLeft,
-      );
-    }
+    return _mark(pos, _underlyingQuote(pos)?.price, MarketHours.daysToExpiry(pos.expiry));
   }
+
+  double _mark(FoPosition pos, double? spot, double daysLeft) => OptionPricing.positionMark(
+        instrumentType: pos.instrumentType,
+        optionType: pos.optionType,
+        strike: pos.strikePrice,
+        spot: spot,
+        daysToExpiry: daysLeft,
+        entryPrice: pos.avgEntryPrice,
+      );
 
   // Helper to estimate F&O position previous close price
   double _estimateFoPreviousClose(FoPosition pos) {
@@ -294,28 +250,8 @@ class _PortfolioScreenState extends State<PortfolioScreen> {
       }
     }
 
-    final underlyingSymbol = (pos.instrumentType == 'OPTION' && pos.symbol.contains('-'))
-        ? pos.symbol.split('-')[0]
-        : (pos.instrumentType == 'FUTURE' && pos.symbol.contains(' '))
-            ? pos.symbol.split(' ')[0]
-            : pos.symbol;
-    final normUnderlying = MarketService.normalizeSymbol(underlyingSymbol, 'stock');
-    final spotQuote = _quotes[normUnderlying] ?? _quotes[underlyingSymbol];
-    if (spotQuote == null || spotQuote.previousClose <= 0) return pos.avgEntryPrice;
-    final spotPrevClose = spotQuote.previousClose;
-
     // Price the prior session by treating it as one extra day to expiry.
-    final daysLeft = MarketHours.daysToExpiry(pos.expiry);
-    if (pos.instrumentType == 'FUTURE') {
-      return OptionPricing.futurePrice(spot: spotPrevClose, daysToExpiry: daysLeft + 1.0);
-    } else {
-      return OptionPricing.optionPremium(
-        optionType: pos.optionType,
-        spot: spotPrevClose,
-        strike: pos.strikePrice,
-        daysToExpiry: daysLeft + 1.0,
-      );
-    }
+    return _mark(pos, _underlyingQuote(pos)?.previousClose, MarketHours.daysToExpiry(pos.expiry) + 1.0);
   }
 
   // Day P&L for F&O positions
@@ -440,7 +376,7 @@ class _PortfolioScreenState extends State<PortfolioScreen> {
 
   Future<void> _openHolding(Holding h) async {
     if (h.instrumentType == 'OPTION') {
-      final underlyingSymbol = h.symbol.contains('-') ? h.symbol.split('-')[0] : h.symbol;
+      final underlyingSymbol = foUnderlying(h.symbol);
       final spotQuote = _quotes[MarketService.normalizeSymbol(underlyingSymbol, h.market)] ?? _quotes[underlyingSymbol];
       await Navigator.of(context).push(MaterialPageRoute(
         builder: (_) => OptionDetailScreen(
@@ -470,6 +406,7 @@ class _PortfolioScreenState extends State<PortfolioScreen> {
 
   Future<void> _exitHolding(Holding h) async {
     ChurnTelemetryService.instance.recordButtonTap('portfolio_holding_quick_exit_btn', extra: {'sym': h.symbol});
+    final before = _closingOrder(h.symbol, h.market, isLong: h.quantity > 0);
     final quote = Quote(
       symbol: h.symbol,
       yfSymbol: h.symbol,
@@ -494,28 +431,54 @@ class _PortfolioScreenState extends State<PortfolioScreen> {
     await _afterExit(
       stillOpen: _holdings.any((x) => x.symbol == h.symbol && x.market == h.market && x.quantity != 0),
       symbol: h.symbol,
-      pnl: h.pnl,
-      pnlPct: h.displayPnlPct,
-      price: h.currentPrice,
       market: h.market,
+      isLong: h.quantity > 0,
+      before: before,
+      capital: h.invested,
+      recordPrice: true,
     );
+  }
+
+  /// The newest filled order on the closing side of a position. `ok` is false
+  /// when it could not be read, which is not the same as there being none.
+  Future<({bool ok, Order? order})> _closingOrder(String symbol, String market, {required bool isLong}) async {
+    try {
+      return (ok: true, order: await _supabase.latestFill(symbol: symbol, market: market, side: isLong ? 'sell' : 'buy'));
+    } catch (_) {
+      return (ok: false, order: null);
+    }
   }
 
   /// Once an exit really closed the position, records it and shows at most one
   /// honest reaction (loss recap or win-streak scaling). Backing out or a
   /// partial exit leaves it open: nothing recorded.
-  // shortcut: the loss sign comes from the P&L estimated at exit, not the fill; read the closing order's netRealizedPnl if a near-zero trade is ever mislabelled.
+  ///
+  /// The profit is the one the server booked on the closing order, never the
+  /// on-screen estimate. If that order can't be read, or is the same one as
+  /// [before] the exit, nothing is claimed.
   Future<void> _afterExit({
     required bool stillOpen,
     required String symbol,
-    required double pnl,
-    double? pnlPct,
-    double? price,
-    String? market,
+    required String market,
+    required bool isLong,
+    required Future<({bool ok, Order? order})> before,
+    required double capital,
+    bool recordPrice = false,
   }) async {
     if (stillOpen) return;
-    ChurnTelemetryService.instance
-        .recordTradeOutcome(symbol: symbol, isProfit: pnl >= 0, pnl: pnl, pnlPct: pnlPct, price: price, market: market);
+    final was = await before;
+    final now = await _closingOrder(symbol, market, isLong: isLong);
+    final fill = now.order;
+    final booked = was.ok ? bookedResult(before: was.order, after: fill, capital: capital) : null;
+    if (fill == null || booked == null || !mounted) return;
+    final (:pnl, :pnlPct) = booked;
+    ChurnTelemetryService.instance.recordTradeOutcome(
+        symbol: symbol,
+        isProfit: pnl >= 0,
+        pnl: pnl,
+        pnlPct: pnlPct,
+        price: recordPrice ? fill.price : null,
+        market: recordPrice ? market : null);
     final auth = context.read<AuthService>();
     await auth.refreshUser();
     final r = await ActionReactionEngine.instance
@@ -532,8 +495,7 @@ class _PortfolioScreenState extends State<PortfolioScreen> {
   Future<void> _openFo(FoPosition pos) async {
     if (pos.instrumentType != 'OPTION') return;
     final estPrice = _estimateFoPrice(pos);
-    final underlyingSymbol = pos.symbol.contains('-') ? pos.symbol.split('-')[0] : pos.symbol;
-    final spotQuote = _quotes[MarketService.normalizeSymbol(underlyingSymbol, 'stock')] ?? _quotes[underlyingSymbol];
+    final spotQuote = _underlyingQuote(pos);
     await Navigator.of(context).push(MaterialPageRoute(
       builder: (_) => OptionDetailScreen(
         optionData: {
@@ -548,7 +510,7 @@ class _PortfolioScreenState extends State<PortfolioScreen> {
           'open_interest': 0,
           'volume': 0,
         },
-        underlyingSymbol: underlyingSymbol,
+        underlyingSymbol: underlyingOf(pos),
         underlyingSpotPrice: (spotQuote != null && spotQuote.price > 0) ? spotQuote.price : estPrice,
         market: 'stock',
       ),
@@ -559,7 +521,7 @@ class _PortfolioScreenState extends State<PortfolioScreen> {
   Future<void> _exitFo(FoPosition pos) async {
     // The same estimated price the row shows (carry for futures, Black-Scholes for options).
     final exitPrice = _estimateFoPrice(pos);
-    final pnl = pos.unrealizedPnl(exitPrice);
+    final before = _closingOrder(pos.symbol, 'stock', isLong: pos.netQty > 0);
     ChurnTelemetryService.instance.recordButtonTap('portfolio_holding_quick_exit_btn', extra: {'sym': pos.symbol});
     final quote = Quote(
       symbol: pos.symbol,
@@ -588,12 +550,13 @@ class _PortfolioScreenState extends State<PortfolioScreen> {
       ),
     ));
     await _load();
-    final capital = _foCapitalUsed(pos);
     await _afterExit(
       stillOpen: _foPositions.any((x) => x.id == pos.id && x.netQty != 0),
       symbol: pos.symbol,
-      pnl: pnl,
-      pnlPct: capital > 0 ? pnl / capital * 100 : null,
+      market: 'stock',
+      isLong: pos.netQty > 0,
+      before: before,
+      capital: _foCapitalUsed(pos),
     );
   }
 
@@ -959,8 +922,8 @@ class _PortfolioScreenState extends State<PortfolioScreen> {
     final est = _estimateFoPrice(pos);
     final pnl = pos.unrealizedPnl(est), pct = pos.unrealizedPnlPct(est);
     final name = pos.instrumentType == 'OPTION'
-        ? '${pos.symbol.split('-').first} ${pos.strikePrice.toStringAsFixed(0)} ${pos.optionType}'
-        : '${pos.symbol.split(' ').first} FUT';
+        ? '${underlyingOf(pos)} ${pos.strikePrice.toStringAsFixed(0)} ${pos.optionType}'
+        : '${underlyingOf(pos)} FUT';
     return _row(
       symbol: name,
       tags: [
