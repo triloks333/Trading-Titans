@@ -18,7 +18,9 @@ import '../../widgets/app_network_image.dart';
 import '../../widgets/chat_image_viewer.dart';
 import '../../widgets/chat_route_card.dart';
 import '../../widgets/plan_badge.dart';
+import '../../widgets/titan_avatar.dart';
 import 'convert_account_screen.dart';
+import 'user_profile_screen.dart';
 
 /// The single public chat room.
 ///
@@ -1202,12 +1204,13 @@ class _ChatScreenState extends State<ChatScreen> {
         child: showAuthor
             ? Padding(
                 padding: const EdgeInsets.only(bottom: AppSpacing.sm),
-                child: CircleAvatar(
-                  radius: 14,
-                  backgroundColor: message.authorIsAdmin ? AppColors.imperialGold : AppColors.cream,
-                  child: Text((message.authorName ?? 'T').trim().characters.firstOrNull?.toUpperCase() ?? 'T',
-                      style: AppFonts.sans(size: 12, weight: FontWeight.w600,
-                          color: message.authorIsAdmin ? Colors.white : AppColors.ink3)),
+                child: TitanAvatar(
+                  userId: message.userId,
+                  name: message.authorName ?? 'Titan',
+                  size: 28,
+                  fill: message.authorIsAdmin ? AppColors.imperialGold : null,
+                  textColor: message.authorIsAdmin ? Colors.white : null,
+                  onTap: () => openUserProfile(context, message.userId),
                 ),
               )
             : null,

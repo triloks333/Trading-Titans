@@ -14,6 +14,7 @@ import '../core/fo_symbol.dart';
 import '../core/market_hours.dart';
 import '../core/option_pricing.dart';
 import '../core/app_constants.dart';
+import 'avatar_store.dart';
 import 'currency_service.dart';
 import 'market_service.dart';
 import 'option_vol_service.dart';
@@ -4702,9 +4703,22 @@ class SupabaseService {
 
   Future<void> setShareTrades(bool on) => client.rpc('set_share_trades', params: {'p_on': on});
 
-  Future<Map<String, dynamic>?> getTraderProfile(String traderId) async {
-    final res = await client.rpc('trader_profile', params: {'p_trader': traderId});
+  /// What anyone may see about a member; null when the account is gone. The
+  /// fields are chosen by `public_profile()` (20261224000000).
+  Future<Map<String, dynamic>?> getPublicProfile(String userId) async {
+    final res = await client.rpc('public_profile', params: {'p_user': userId});
     return res == null ? null : Map<String, dynamic>.from(res as Map);
+  }
+
+  /// [reason] is 'photo', 'name', 'impersonation' or 'other'.
+  Future<void> reportProfile(String userId, String reason) =>
+      client.rpc('report_profile', params: {'p_user': userId, 'p_reason': reason});
+
+  /// Admin only, checked on the server. [block] also stops them adding another.
+  Future<void> adminRemoveAvatar(String userId, {required bool block}) async {
+    final path = await client.rpc('admin_remove_avatar', params: {'p_user': userId, 'p_block': block}) as String?;
+    // The profile no longer points at the file; deleting it kills old links too.
+    if (path != null) await client.storage.from(AvatarStore.bucket).remove([path]);
   }
 
   /// Throws a PLAN_LIMIT error for free accounts; see [PlanLimitException.from].
