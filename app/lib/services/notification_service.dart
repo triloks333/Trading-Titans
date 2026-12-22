@@ -9,6 +9,7 @@ import '../screens/main/notifications_screen.dart'
     show openNotificationCta, parseActionData;
 import 'auth_service.dart' show AuthService;
 import 'chat_service.dart';
+import 'friend_chat_service.dart';
 import 'churn_telemetry_service.dart';
 import 'firebase_service.dart';
 import 'notification_sounds.dart';
@@ -277,8 +278,12 @@ class NotificationService {
           final replyText = response.input;
           if (replyText != null && replyText.trim().isNotEmpty) {
             try {
-              await ChatService.instance.sendText(replyText.trim(),
-                  replyToId: chatMessageIdFrom(response.payload));
+              final replyTo = chatMessageIdFrom(response.payload);
+              if (isFriendsChat(response.payload)) {
+                await FriendChatService.instance.sendText(replyText.trim(), replyToId: replyTo);
+              } else {
+                await ChatService.instance.sendText(replyText.trim(), replyToId: replyTo);
+              }
             } catch (e) {
               debugPrint('Direct reply error: $e');
             }
@@ -293,7 +298,15 @@ class NotificationService {
           return;
         }
         if (response.actionId == 'chat_mute_8h') {
-          await ChatService.muteNotificationsFor(const Duration(hours: 8));
+          if (isFriendsChat(response.payload)) {
+            try {
+              await FriendChatService.instance.mute(const Duration(hours: 8));
+            } catch (e) {
+              debugPrint('Mute friends chat error: $e');
+            }
+          } else {
+            await ChatService.muteNotificationsFor(const Duration(hours: 8));
+          }
           final id = response.id;
           if (id != null) {
             await _notificationsPlugin.cancel(id: id);
@@ -604,7 +617,12 @@ class NotificationService {
         if (title.isEmpty && body.isEmpty) return;
 
         final category = categoryFromType(data['type']);
-        if (isChat(category)) {
+        // The server already skips people who muted Friends chat, so only "is it
+        // on screen" is left to check.
+        if (isFriendsChat(data)) {
+          if (FriendChatService.isOpen) return;
+          unawaited(FriendChatService.instance.refreshBadge());
+        } else if (category == NotificationCategory.chat) {
           final isEveryone = data['is_everyone'] == 'true' ||
               data['is_everyone'] == true ||
               data['tag'] == '@everyone';
@@ -684,6 +702,13 @@ class NotificationService {
     return !_orderCategories.contains(category) ||
         _orderCategories.contains(last.category);
   }
+
+  /// Whether a push, or the payload of the alert drawn for it, is from Friends
+  /// chat rather than the Titans Room. Goes by the tag, because the type it
+  /// arrives with depends on the app build.
+  @visibleForTesting
+  static bool isFriendsChat(Object? payloadOrData) =>
+      parseActionData(payloadOrData)?['tag'] == 'friends_chat';
 
   /// The chat message a push is about, so the tray's Reply button answers it.
   @visibleForTesting

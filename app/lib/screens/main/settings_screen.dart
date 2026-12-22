@@ -29,6 +29,7 @@ import 'glossary_screen.dart';
 import 'notification_sounds_screen.dart';
 import 'notifications_screen.dart';
 import 'subscribe_screen.dart';
+import 'support_tickets_screen.dart';
 import 'watchlist_screen.dart';
 
 /// Market keys for preferences, in display order.
@@ -367,12 +368,12 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   GestureDetector(
                     onTap: () {
                       ChurnTelemetryService.instance.recordButtonTap('profile_open_support_tickets_row_btn');
-                      _push(const ChatScreen(initialTab: 1));
+                      _push(const SupportTicketsScreen());
                     },
                     child: Text.rich(
                       TextSpan(style: AppFonts.sans(size: 11, color: AppColors.ink4), children: [
-                        const TextSpan(text: 'Need help? Use Tickets in '),
-                        TextSpan(text: 'Titans Room', style: TextStyle(color: AppColors.goldMid)),
+                        const TextSpan(text: 'Need help? Open '),
+                        TextSpan(text: 'Support tickets', style: TextStyle(color: AppColors.goldMid)),
                         const TextSpan(text: '.'),
                       ]),
                       textAlign: TextAlign.center,
@@ -752,7 +753,7 @@ class _DeleteAccountDialogState extends State<DeleteAccountDialog> {
           ),
           const SizedBox(height: 10),
           // Offers help without standing in the way of deletion.
-          Text('Leaving because something broke? Support Tickets in Titans Room reach us directly.',
+          Text('Leaving because something broke? Support tickets in your Profile reach us directly.',
               style: AppFonts.sans(size: 12, color: AppColors.ink3)),
           const SizedBox(height: 14),
           Text.rich(TextSpan(style: AppFonts.sans(size: 12, color: AppColors.ink3), children: [

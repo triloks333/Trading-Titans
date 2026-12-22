@@ -36,6 +36,7 @@ import 'package:mobile/screens/main/compete_screen.dart';
 import 'package:mobile/screens/main/convert_account_screen.dart';
 import 'package:mobile/screens/main/dashboard_screen.dart';
 import 'package:mobile/models/quote.dart';
+import 'package:mobile/screens/main/friends_screen.dart';
 import 'package:mobile/screens/main/glossary_quiz_screen.dart';
 import 'package:mobile/screens/main/option_chain_screen.dart';
 import 'package:mobile/screens/main/order_entry_screen.dart';
@@ -86,8 +87,9 @@ final screens = <String, Widget Function()>{
   'Plans': () => const SubscribeScreen(),
   'Refer & earn': () => const ReferEarnScreen(),
   'Titans Room': () => const ChatScreen(),
-  'Titans Room · Tickets': () => const ChatScreen(initialTab: 1),
+  'Titans Room · Friends': () => const ChatScreen(initialTab: 1),
   'Titans Room · Wishlist': () => const ChatScreen(initialTab: 2),
+  'Friends': () => const FriendsScreen(),
   'Support tickets': () => const SupportTicketsScreen(),
   'Community wishlist': () => const CommunityWishlistScreen(),
   'Profile': () => const ProfileScreen(),
