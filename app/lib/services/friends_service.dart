@@ -106,6 +106,9 @@ class FriendsService {
   /// The people I blocked, kept so Titans Room can hide them.
   Set<String> blockedIds = const {};
 
+  /// My friends, as of the last [lists] call.
+  Set<String> friendIds = const {};
+
   Future<T> _call<T>(String fn, Map<String, dynamic>? params, T Function(Object? raw) read) async {
     try {
       return read(await _db.rpc(fn, params: params));
@@ -148,6 +151,7 @@ class FriendsService {
   Future<FriendLists> lists() async {
     final lists = await _call('my_friend_lists', null, (raw) => FriendLists.fromRows(_rows(raw)));
     blockedIds = {for (final p in lists.blocked) p.id};
+    friendIds = {for (final p in lists.friends) p.id};
     return lists;
   }
 

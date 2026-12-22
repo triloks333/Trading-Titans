@@ -7,6 +7,7 @@ import '../../services/theme_service.dart';
 import '../../widgets/auth_kit.dart';
 import '../../widgets/empty_state.dart';
 import 'chat_screen.dart';
+import 'friends_screen.dart';
 import 'package:url_launcher/url_launcher.dart';
 import '../../widgets/app_network_image.dart';
 import '../../services/nav_tab_service.dart';
@@ -50,6 +51,7 @@ const Set<String> kNotificationCtaRoutes = {
   'plans', 'topup', 'subscribe', 'wallet', 'league', 'leaderboard',
   'feature', 'wishlist', 'portfolio', 'orders', 'referral',
   'trade', 'notifications', 'chat', 'blog', 'coach', 'following', 'member',
+  'friends', 'friends_chat',
 };
 
 /// `cta_route` without case, padding or a leading slash: the chat trigger and the
@@ -631,6 +633,16 @@ Future<void> openNotificationCta(
     case 'chat':
       await Navigator.of(context).push(
         MaterialPageRoute(builder: (_) => const ChatScreen()),
+      );
+      return;
+    case 'friends_chat':
+      await Navigator.of(context).push(
+        MaterialPageRoute(builder: (_) => const ChatScreen(initialTab: 1)),
+      );
+      return;
+    case 'friends':
+      await Navigator.of(context).push(
+        MaterialPageRoute(builder: (_) => const FriendsScreen()),
       );
       return;
     case 'blog':

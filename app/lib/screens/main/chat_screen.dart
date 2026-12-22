@@ -2,7 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'community_wishlist_screen.dart';
-import 'support_tickets_screen.dart';
+import 'friends_chat_view.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:intl/intl.dart';
@@ -14,6 +14,9 @@ import '../../core/theme.dart';
 import '../../services/churn_telemetry_service.dart';
 import '../../services/auth_service.dart';
 import '../../services/chat_service.dart';
+import '../../services/friend_chat_service.dart';
+import '../../services/friends_service.dart';
+import '../../widgets/swipe_to_reply.dart';
 import '../../widgets/app_network_image.dart';
 import '../../widgets/chat_image_viewer.dart';
 import '../../widgets/chat_route_card.dart';
@@ -31,7 +34,7 @@ import 'user_profile_screen.dart';
 /// upgrade prompt instead of a composer, and a muted user is told up front rather
 /// than after typing a message.
 class ChatScreen extends StatefulWidget {
-  /// 0 Room, 1 Tickets, 2 Wishlist.
+  /// 0 Room, 1 Friends, 2 Wishlist. Support tickets moved to Profile.
   const ChatScreen({super.key, this.initialTab = 0});
   final int initialTab;
 
@@ -39,7 +42,10 @@ class ChatScreen extends StatefulWidget {
   State<ChatScreen> createState() => _ChatScreenState();
 }
 
-class _ChatScreenState extends State<ChatScreen> {
+class _ChatScreenState extends State<ChatScreen> with SingleTickerProviderStateMixin {
+  late final TabController _tabs =
+      TabController(length: 3, vsync: this, initialIndex: widget.initialTab)..addListener(_onTab);
+
   static const String _deletedForMePrefsKey = 'chat_deleted_for_me_ids';
 
   final _controller = TextEditingController();
@@ -68,7 +74,9 @@ class _ChatScreenState extends State<ChatScreen> {
   @override
   void initState() {
     super.initState();
-    ChatService.isChatRoomActive = true;
+    _onTab();
+    FriendsService.instance.changes.addListener(_loadPeople);
+    _loadPeople();
     _controller.addListener(_onTextChanged);
     _initDeletedForMe();
     _checkMuteStatus();
@@ -78,6 +86,8 @@ class _ChatScreenState extends State<ChatScreen> {
   @override
   void dispose() {
     ChatService.isChatRoomActive = false;
+    FriendsService.instance.changes.removeListener(_loadPeople);
+    _tabs.dispose();
     _mentionDebounce?.cancel();
     _controller.removeListener(_onTextChanged);
     // Leaving the channel open would keep a websocket subscription alive for the
@@ -88,6 +98,27 @@ class _ChatScreenState extends State<ChatScreen> {
     _scroll.dispose();
     _focusNode.dispose();
     super.dispose();
+  }
+
+  /// Room alerts are only skipped while the Room tab itself is showing.
+  void _onTab() {
+    final inRoom = _tabs.index == 0;
+    if (inRoom != ChatService.isChatRoomActive) {
+      ChatService.isChatRoomActive = inRoom;
+      if (mounted) setState(() {});
+    }
+  }
+
+  /// Who I blocked (hidden here) and who my friends are (for @friends).
+  Future<void> _loadPeople() async {
+    if (_isGuest) return;
+    unawaited(FriendChatService.instance.refreshBadge());
+    try {
+      await FriendsService.instance.lists();
+      if (mounted) setState(() {});
+    } catch (_) {
+      // The room still works without it.
+    }
   }
 
   Future<void> _initDeletedForMe() async {
@@ -121,7 +152,9 @@ class _ChatScreenState extends State<ChatScreen> {
   bool get _isGuest => context.read<AuthService>().isGuest;
 
   List<ChatMessage> get _displayMessages =>
-      _messages.where((m) => !_deletedForMeIds.contains(m.id)).toList();
+      _messages
+          .where((m) => !_deletedForMeIds.contains(m.id) && !FriendsService.instance.blockedIds.contains(m.userId))
+          .toList();
 
   Future<void> _load() async {
     final rawMessages = await ChatService.instance.loadRecent();
@@ -386,7 +419,8 @@ class _ChatScreenState extends State<ChatScreen> {
     final matchesQuery = _mentionQuery.toLowerCase();
     final isAdmin = context.read<AuthService>().user?.isAdmin == true;
     final showEveryone = isAdmin && 'everyone'.contains(matchesQuery);
-    if (!showEveryone && _taggableUsers.isEmpty) return const SizedBox.shrink();
+    final showFriends = !_isGuest && 'friends'.contains(matchesQuery);
+    if (!showEveryone && !showFriends && _taggableUsers.isEmpty) return const SizedBox.shrink();
 
     return Container(
       constraints: const BoxConstraints(maxHeight: 230),
@@ -496,6 +530,23 @@ class _ChatScreenState extends State<ChatScreen> {
                           fontSize: 11, color: AppColors.ink4),
                     ),
                     onTap: () => _insertMention('everyone'),
+                  ),
+                if (showFriends)
+                  ListTile(
+                    dense: true,
+                    contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 1),
+                    leading: CircleAvatar(
+                      radius: 14,
+                      backgroundColor: AppColors.goldPale,
+                      child: Icon(Icons.group_rounded, size: 16, color: AppColors.goldMid),
+                    ),
+                    title: Text('@friends', style: AppFonts.sans(size: 13, weight: FontWeight.w700, color: AppColors.goldMid)),
+                    subtitle: Text(
+                        FriendsService.instance.friendIds.isEmpty
+                            ? 'Add friends first, then this alerts all of them'
+                            : 'Alerts all your friends',
+                        style: AppFonts.sans(size: 11, color: AppColors.ink4)),
+                    onTap: () => _insertMention('friends'),
                   ),
                 ..._taggableUsers.map(
                   (u) => ListTile(
@@ -933,10 +984,7 @@ class _ChatScreenState extends State<ChatScreen> {
   Widget build(BuildContext context) {
     final displayList = _displayMessages;
 
-    return DefaultTabController(
-      length: 3,
-      initialIndex: widget.initialTab,
-      child: Scaffold(
+    return Scaffold(
       backgroundColor: AppColors.parchment,
       appBar: AppBar(
         backgroundColor: AppColors.parchment,
@@ -991,7 +1039,8 @@ class _ChatScreenState extends State<ChatScreen> {
           ],
         ),
         actions: [
-          IconButton(
+          // Friends has its own mute, on its own tab.
+          if (_tabs.index == 0) IconButton(
             icon: Icon(
               _isChatNotificationsMuted
                   ? Icons.notifications_off_rounded
@@ -1011,10 +1060,23 @@ class _ChatScreenState extends State<ChatScreen> {
           ),
           const SizedBox(width: 4),
         ],
-        bottom: const TabBar(tabs: [Tab(text: 'Room'), Tab(text: 'Tickets'), Tab(text: 'Wishlist')]),
+        bottom: TabBar(controller: _tabs, tabs: [
+          const Tab(text: 'Room'),
+          Tab(
+            child: ValueListenableBuilder<int>(
+              valueListenable: FriendChatService.instance.badge,
+              builder: (_, n, _) => Badge(
+                isLabelVisible: n > 0,
+                label: Text(n > 99 ? '99+' : '$n'),
+                offset: const Offset(16, -4),
+                child: const Text('Friends'),
+              ),
+            ),
+          ),
+          const Tab(text: 'Wishlist'),
+        ]),
       ),
-      // Tickets and the wishlist live here so community and support share one home.
-      body: TabBarView(physics: const NeverScrollableScrollPhysics(), children: [Column(
+      body: TabBarView(controller: _tabs, physics: const NeverScrollableScrollPhysics(), children: [Column(
         children: [
           Expanded(
             child: _loading
@@ -1076,7 +1138,10 @@ class _ChatScreenState extends State<ChatScreen> {
                                     ),
                                   ),
                                 ),
-                              _bubble(message, previous: previous),
+                              SwipeToReply(
+                                onReply: _isGuest || _mutedUntil != null ? null : () => _startReply(message),
+                                child: _bubble(message, previous: previous),
+                              ),
                             ],
                           );
                         },
@@ -1087,10 +1152,10 @@ class _ChatScreenState extends State<ChatScreen> {
           _composer(),
         ],
       ),
-        const SupportTicketsScreen(embedded: true),
+        const FriendsChatView(),
         const CommunityWishlistScreen(embedded: true),
       ]),
-    ));
+    );
   }
 
   Widget _bubble(ChatMessage message, {ChatMessage? previous}) {
@@ -1101,7 +1166,12 @@ class _ChatScreenState extends State<ChatScreen> {
     final body = message.body ?? '';
     final me = (auth.user?.name ?? '').toLowerCase();
     final isAnnouncement = !isMine && body.contains('@everyone');
-    final isMentioned = !isMine && !isAnnouncement && me.isNotEmpty && body.toLowerCase().contains('@$me');
+    final tagsFriends = !isMine &&
+        FriendsService.instance.friendIds.contains(message.userId) &&
+        RegExp(r'(^|\W)@friends\b', caseSensitive: false).hasMatch(body);
+    final isMentioned = !isMine &&
+        !isAnnouncement &&
+        (tagsFriends || me.isNotEmpty && body.toLowerCase().contains('@$me'));
     final routeMeta = ChatRouteMeta.find(message.actionRoute, message.body);
 
     // Titan Terminal bubbles: mine tinted with the accent, others on the card
@@ -1138,7 +1208,7 @@ class _ChatScreenState extends State<ChatScreen> {
               child: Row(mainAxisSize: MainAxisSize.min, children: [
                 Icon(isAnnouncement ? Icons.campaign_rounded : Icons.alternate_email, size: 13, color: edge),
                 const SizedBox(width: 4),
-                Text(isAnnouncement ? 'PRIORITY ANNOUNCEMENT' : 'MENTIONED YOU', style: AppText.badge.copyWith(color: edge)),
+                Text(isAnnouncement ? 'PRIORITY ANNOUNCEMENT' : tagsFriends ? 'TAGGED FRIENDS' : 'MENTIONED YOU', style: AppText.badge.copyWith(color: edge)),
                 if (isAnnouncement) ...[
                   const SizedBox(width: 6),
                   Container(

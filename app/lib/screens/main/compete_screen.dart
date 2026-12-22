@@ -13,6 +13,7 @@ import '../../widgets/skeleton.dart';
 import '../../widgets/titan_avatar.dart';
 import 'challenges_screen.dart';
 import 'following_screen.dart';
+import 'friends_screen.dart';
 import '../../services/plan_service.dart';
 import '../../widgets/upgrade_sheet.dart';
 import 'contest_screen.dart';
@@ -192,7 +193,12 @@ onTap: () {
                           _empty()
                         else ...[
                           _podium(ranked.take(3).toList()),
-                          if (_scope == 'paid') _proPrizeCard() else if (_scope != 'all') _prizeCard(),
+                          if (_scope == 'paid')
+                            _proPrizeCard()
+                          else if (_scope == 'friends')
+                            _friendsButton()
+                          else if (_scope != 'all')
+                            _prizeCard(),
                           for (final r in ranked.skip(3)) _row(r),
                         ],
                       ]),
@@ -412,14 +418,30 @@ onTap: () {
           const SizedBox(height: 4),
           Text(
             _scope == 'friends'
-                ? 'Friends are people you referred or who referred you. Invite someone from Refer & earn.'
+                ? 'Add friends to see who trades best this week.'
                 : 'Close 2 trades in profit this week and you could be the first name here.',
             textAlign: TextAlign.center,
             style: AppText.bodySmall,
           ),
           const SizedBox(height: AppSpacing.md),
-          OutlinedButton(onPressed: () => NavTabService.goToTab(NavTabService.trade), child: const Text('Place a trade')),
+          if (_scope == 'friends')
+            _friendsButton()
+          else
+            OutlinedButton(onPressed: () => NavTabService.goToTab(NavTabService.trade), child: const Text('Place a trade')),
         ]),
+      );
+
+  Widget _friendsButton() => Padding(
+        padding: const EdgeInsets.fromLTRB(AppSpacing.lg, 12, AppSpacing.lg, 12),
+        child: OutlinedButton.icon(
+          icon: const Icon(Icons.group_add_outlined, size: 18),
+          label: const Text('Add or manage friends'),
+          onPressed: () async {
+            ChurnTelemetryService.instance.recordButtonTap('compete_friends_manage');
+            await Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => const FriendsScreen()));
+            if (mounted) _refresh();
+          },
+        ),
       );
 
   /// Pinned "Your position" bar with the gap to the next tier.

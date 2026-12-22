@@ -18,8 +18,14 @@ class SwipeToReply extends StatefulWidget {
 
 class _SwipeToReplyState extends State<SwipeToReply> with SingleTickerProviderStateMixin {
   static const double _trigger = 56, _limit = 80;
-  late final AnimationController _drag =
-      AnimationController.unbounded(vsync: this, value: 0);
+  late final AnimationController _drag;
+
+  // Not lazily: a message that cannot be answered never reads it before dispose.
+  @override
+  void initState() {
+    super.initState();
+    _drag = AnimationController.unbounded(vsync: this, value: 0);
+  }
 
   @override
   void dispose() {

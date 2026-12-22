@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 import 'chat_screen.dart';
+import 'friends_screen.dart';
+import 'support_tickets_screen.dart';
 import 'package:provider/provider.dart';
 import 'package:intl/intl.dart';
 import 'package:package_info_plus/package_info_plus.dart';
@@ -264,14 +266,18 @@ onTap: () {
                 }),
               ]),
               _group('More', [
-                _row(Icons.forum_outlined, 'Titans Room', subtitle: 'Chat, support tickets & wishlist',
+                _row(Icons.forum_outlined, 'Titans Room', subtitle: 'Room, friends chat & wishlist',
                     badge: _tag('LIVE', color: AppColors.bull, fill: AppColors.bullLight),
                     onTap: () => _open(const ChatScreen())),
+                _row(Icons.group_outlined, 'Friends', subtitle: 'Add friends and answer requests',
+                    onTap: () => _open(const FriendsScreen())),
                 _row(Icons.notifications_outlined, 'Notifications',
                     value: (_unread ?? 0) > 0 ? '$_unread new' : null, mono: true,
                     onTap: () => _open(const NotificationsScreen())),
                 _row(Icons.settings_outlined, 'Settings', subtitle: 'Theme, currency, markets, alerts, account, legal',
                     onTap: () => _open(const SettingsScreen())),
+                _row(Icons.confirmation_number_outlined, 'Support tickets', subtitle: 'Ask for help and see our replies',
+                    onTap: () => _open(const SupportTicketsScreen())),
                 _row(Icons.bug_report_outlined, 'Report a problem', subtitle: 'Tell us what went wrong, with a screenshot if you like',
                     onTap: () {
                   ChurnTelemetryService.instance.recordButtonTap('profile_report_problem_row');
