@@ -31,3 +31,21 @@ final _contractForms = [
   RegExp(r'^(.+?)\d{2}[1-9OND]\d{2}\d+(?:\.\d+)?(?:CE|PE)$'),
   RegExp(r'^(.+)-FUT$'),
 ];
+
+const _months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+
+/// A strike as NSE prints it: 205, 177.5.
+String strikeLabel(double strike) =>
+    strike == strike.roundToDouble() ? strike.toStringAsFixed(0) : strike.toString();
+
+/// What a person calls a contract: `WIPRO 29 Dec 205 CE`, `WIPRO 29 Dec FUT`. The
+/// year shows only when it is not this one.
+String contractName({required String underlying, DateTime? expiry, double? strike, String? optionType, DateTime? now}) {
+  final u = switch (underlying) { '^NSEI' => 'NIFTY', '^NSEBANK' => 'BANKNIFTY', '^BSESN' => 'SENSEX', _ => underlying };
+  final year = (now ?? DateTime.now()).year;
+  return [
+    u,
+    if (expiry != null) '${expiry.day} ${_months[expiry.month - 1]}${expiry.year == year ? '' : ' ${expiry.year}'}',
+    if (optionType == 'CE' || optionType == 'PE') ...[if (strike != null && strike > 0) strikeLabel(strike), optionType!] else 'FUT',
+  ].join(' ');
+}

@@ -7,6 +7,7 @@ import { stopProblem } from "../_shared/stop_order.ts";
 // the last 15 minutes of the session were routed to pending instead of filling.
 import { isStockOpen } from "../_shared/market_hours.ts";
 import { blackScholes, calculateFuturePrice, getDaysToExpiry } from "../_shared/fo_pricing.ts";
+import { loadVols, pickVol } from "../_shared/option_vol.ts";
 
 const SUPABASE_URL = Deno.env.get("SUPABASE_URL")!;
 const SERVICE_ROLE = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
@@ -233,7 +234,8 @@ serve(async (req) => {
         storedPrice = limitPrice;
       } else if (refPrice > 0 && strikePrice && optionType && expiryDate) {
         const days = getDaysToExpiry(expiryDate);
-        storedPrice = blackScholes(refPrice, strikePrice, days / 365, optionType as "CE" | "PE");
+        const vols = await loadVols(underlyingKey, async (u) => (await supabase.rpc("option_vols", { p_underlying: u })).data);
+        storedPrice = blackScholes(refPrice, strikePrice, days / 365, optionType as "CE" | "PE", undefined, pickVol(vols, expiryDate, strikePrice));
       }
     } else if (instrumentType === "FUTURE") {
       if (limitPrice > 0) {

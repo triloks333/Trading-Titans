@@ -9,6 +9,7 @@ import '../models/candle.dart';
 import 'churn_telemetry_service.dart';
 import 'currency_service.dart';
 import 'diagnostics_service.dart';
+import 'option_vol_service.dart';
 import 'price_store.dart';
 
 class MarketService {
@@ -156,7 +157,7 @@ class MarketService {
     }
 
     // 3. Hyphenated Option: RELIANCE-2026-10-27-3125-CE
-    final hypOpt = RegExp(r'^([A-Za-z&-]+)-(\d{4})-(\d{1,2})-(\d{1,2})-(\d+(?:\.\d+)?)-(CE|PE)$', caseSensitive: false).firstMatch(s);
+    final hypOpt = RegExp(r'^(.+)-(\d{4})-(\d{1,2})-(\d{1,2})-(\d+(?:\.\d+)?)-(CE|PE)$', caseSensitive: false).firstMatch(s);
     if (hypOpt != null) {
       final und = hypOpt.group(1)!.toUpperCase();
       final yyyy = hypOpt.group(2)!;
@@ -283,6 +284,7 @@ class MarketService {
     if (market == 'stock') {
       final deriv = parseDerivative(symbol);
       if (deriv != null) {
+        if (deriv.type == 'OPTION') await OptionVolService.ensure([deriv.underlying]);
         final spotQuote = await quote(deriv.underlying, 'stock');
         if (spotQuote != null && spotQuote.price > 0) {
           final daysToExpiry = MarketHours.daysToExpiry(
@@ -304,6 +306,7 @@ class MarketService {
               strike: deriv.strikePrice ?? spotQuote.price,
               daysToExpiry: daysToExpiry,
               symbol: deriv.underlying,
+              expiry: DateTime.tryParse(deriv.expiryDate ?? ''),
             );
             prevClose = OptionPricing.optionPremium(
               optionType: deriv.optionType ?? 'CE',
@@ -311,6 +314,7 @@ class MarketService {
               strike: deriv.strikePrice ?? spotQuote.price,
               daysToExpiry: daysToExpiry + 1.0,
               symbol: deriv.underlying,
+              expiry: DateTime.tryParse(deriv.expiryDate ?? ''),
             );
           }
           final pRounded = (price * 100).round() / 100.0;
@@ -515,6 +519,11 @@ class MarketService {
       }
     }
 
+    await OptionVolService.ensure([
+      for (final p in unique.values)
+        if (p.market == 'stock' && !resolved.contains('${p.symbol}\x1F${p.market}'))
+          if (parseDerivative(p.symbol) case final d? when d.type == 'OPTION') d.underlying,
+    ]);
     // Synthesize derivative quotes from underlying spot prices loaded in this batch
     for (final p in unique.values) {
       final reqKey = '${p.symbol}\x1F${p.market}';
@@ -543,6 +552,7 @@ class MarketService {
             strike: d.strikePrice ?? spotQuote.price,
             daysToExpiry: daysToExpiry,
             symbol: d.underlying,
+            expiry: DateTime.tryParse(d.expiryDate ?? ''),
           );
           prevClose = OptionPricing.optionPremium(
             optionType: d.optionType ?? 'CE',
@@ -550,6 +560,7 @@ class MarketService {
             strike: d.strikePrice ?? spotQuote.price,
             daysToExpiry: daysToExpiry + 1.0,
             symbol: d.underlying,
+            expiry: DateTime.tryParse(d.expiryDate ?? ''),
           );
         }
         final pRounded = (price * 100).round() / 100.0;

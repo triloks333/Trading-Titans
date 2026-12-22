@@ -47,6 +47,8 @@ class _OptionsRiskScreenState extends State<OptionsRiskScreen> {
         spot: spot,
         daysToExpiry: days,
         entryPrice: p.avgEntryPrice,
+        underlying: underlyingOf(p),
+        expiry: p.expiry,
       );
 
   Greeks _greeks(FoPosition p, double spot, double days) {
@@ -58,6 +60,8 @@ class _OptionsRiskScreenState extends State<OptionsRiskScreen> {
       spot: spot,
       strike: p.strikePrice,
       daysToExpiry: days,
+      symbol: underlyingOf(p),
+      expiry: p.expiry,
     ).scale(units);
   }
 

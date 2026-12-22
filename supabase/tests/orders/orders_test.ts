@@ -149,4 +149,40 @@ t("holidays stop US fills on New York's date", async () => {
   await sql("insert into market_holidays values('us_stock',(now() at time zone 'America/New_York')::date,'t') on conflict do nothing"); await run();
   ok((await order(r.order_id)).status === "pending", "filled on a holiday"); await sql("delete from market_holidays where name='t'");
 });
+// NSE's own numbers for WIPRO on 21 Dec 2026, eight days before expiry.
+const istDay = (plus: number) => new Date(Date.now() + 5.5 * 3600e3 + plus * 86400e3).toISOString().slice(0, 10);
+const nseClose = async (s: string, strike: number, type: string, close: number, traded = 1, underlying: number | null = null) => {
+  await sql(`insert into nse_fo_bhavcopy(symbol,expiry_date,strike_price,option_type,trading_symbol,close_price,volume_value,trading_date,underlying_price)
+    values($1,$2,$3,$4,$5,$6,$7,$8,$9)`, [s, istDay(7), strike, type, `${s}${strike}${type}`, close, traded, istDay(-1), underlying]);
+};
+const optionFill = async (s: string, strike: number, type: string) => {
+  const u = await newUser(1e6);
+  await sql(`insert into orders(user_id,symbol,market,side,quantity,price,total,status,instrument_type,strike_price,option_type,expiry_date)
+    values($1,$2,'stock','buy',3000,1,3000,'pending','OPTION',$3,$4,$5)`, [u, `${s}-${istDay(7)}-${strike}-${type}`, strike, type, istDay(7)]);
+  await run(u);
+  return (await sql("select price::float p from orders where user_id=$1 and status='executed'", [u]))[0]?.p;
+};
+const chain = async (s: string, underlying: number | null) => {
+  await nseClose(s, 0, "", 188.97, 1, underlying);
+  await nseClose(s, 177.5, "PE", 0.24, 1, underlying); await nseClose(s, 190, "CE", 2.14, 1, underlying); await nseClose(s, 205, "CE", 0.23, 1, underlying);
+  await nseClose(s, 172.5, "CE", 29.5, 0, underlying); await nseClose(s, 217.5, "CE", 9, 0, underlying); // stale: did not trade
+};
+t("options: with the flag off the price is the old flat-volatility one", async () => {
+  await chain("OFF", 189.6); await setPrice("OFF", 188.7);
+  ok(await optionFill("OFF", 205, "CE") === 0.05, "changed with the flag off");
+});
+t("options: with the flag on an order fills near the NSE price and moves with the share", async () => {
+  await sql("update app_flags set enabled = true where key = 'option_vols_enabled'");
+  await chain("WIP", 189.6); await setPrice("WIP", 188.7);
+  const call205 = await optionFill("WIP", 205, "CE"), put = await optionFill("WIP", 177.5, "PE");
+  ok(call205 > 0.12 && call205 < 0.23, `205 call ${call205}`); ok(put > 0.12 && put < 0.35, `177.5 put ${put}`);
+  await setPrice("WIP", 189.6); near(await optionFill("WIP", 190, "CE"), 2.14, "at the money", 0.25);
+  await setPrice("WIP", 192); ok(await optionFill("WIP", 205, "CE") > call205, "did not move with the share");
+});
+t("options: strikes that did not trade are ignored, and older files without a share price still work", async () => {
+  await chain("OLD", null);
+  const v = (await sql("select option_vols('OLD') v"))[0].v;
+  ok(v.map((x: any) => x.k).join() === "177.5,190,205", JSON.stringify(v)); ok(v.every((x: any) => x.v > 0.15 && x.v < 0.6), JSON.stringify(v));
+  ok((await sql("select option_vols('NOPE') v"))[0].v.length === 0, "unknown underlying");
+});
 Deno.test({ name: "close", sanitizeOps: false, sanitizeResources: false, fn: close });
