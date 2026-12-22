@@ -234,7 +234,7 @@ serve(async (req) => {
         storedPrice = limitPrice;
       } else if (refPrice > 0 && strikePrice && optionType && expiryDate) {
         const days = getDaysToExpiry(expiryDate);
-        const vols = await loadVols(underlyingKey, async (u) => (await supabase.rpc("option_vols", { p_underlying: u })).data);
+        const vols = await loadVols(underlyingKey, async (u) => (await supabase.rpc("option_vols_for", { p_user: userId, p_underlying: u })).data, userId);
         storedPrice = blackScholes(refPrice, strikePrice, days / 365, optionType as "CE" | "PE", undefined, pickVol(vols, expiryDate, strikePrice));
       }
     } else if (instrumentType === "FUTURE") {
