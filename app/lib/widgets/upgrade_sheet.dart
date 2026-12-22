@@ -1,10 +1,12 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
+import '../core/currency.dart';
 import '../core/theme.dart';
 import '../screens/main/subscribe_screen.dart';
 import '../services/app_flags_service.dart';
 import '../services/churn_telemetry_service.dart';
+import '../services/currency_service.dart';
 import '../services/plan_service.dart';
 
 /// Opens the plans screen with [sku] preselected.
@@ -15,11 +17,15 @@ Future<void> openPlans(BuildContext context, {String? sku}) async {
   await PlanService.instance.refreshUsage();
 }
 
+bool get billedInUsd => CurrencyService.instance.billingCurrency == Currency.usd;
+
 /// The SKU to pitch for a feature: the ₹1 week while the account qualifies, Titan
-/// for Titan-only tools, otherwise the ₹29 week.
+/// for Titan-only tools, otherwise the ₹29 week. The week passes have no dollar
+/// price, so accounts billed in dollars get Pro Monthly.
 String pitchSku({bool needsTitan = false}) {
   final plan = PlanService.instance;
   if (needsTitan) return 'titan_monthly';
+  if (billedInUsd) return 'pro_monthly';
   if (plan.trialEligible) return 'pro_trial_week';
   return 'pro_week';
 }
@@ -39,7 +45,9 @@ Future<void> showUpgradeSheet(
   final sku = pitchSku(needsTitan: needsTitan);
   final cta = needsTitan
       ? 'See Titan'
-      : plan.trialEligible
+      : billedInUsd
+          ? 'See Pro plans'
+          : plan.trialEligible
           ? 'Try Pro for 7 days at ₹1'
           : 'Get Pro for 7 days at ₹29';
   await showModalBottomSheet<void>(
@@ -182,7 +190,7 @@ class LockedFeatureCard extends StatelessWidget {
             openPlans(context, sku: pitchSku(needsTitan: needsTitan));
           },
           child: Text(
-            needsTitan ? 'Unlock with Titan' : (plan.trialEligible ? 'Try Pro for ₹1' : 'Unlock with Pro'),
+            needsTitan ? 'Unlock with Titan' : (plan.trialEligible && !billedInUsd ? 'Try Pro for ₹1' : 'Unlock with Pro'),
             style: AppFonts.sans(size: 14, weight: FontWeight.w700, color: Colors.white),
           ),
         ),

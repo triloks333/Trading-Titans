@@ -1,3 +1,5 @@
+import 'dart:async' show unawaited;
+
 import 'package:flutter/material.dart';
 import 'package:flutter/foundation.dart' show defaultTargetPlatform, kIsWeb;
 import 'package:provider/provider.dart';
@@ -12,6 +14,7 @@ import 'screens/auth/welcome_screen.dart';
 import 'screens/main/main_navigation.dart';
 import 'screens/auth/reset_password_screen.dart';
 import 'widgets/update_dialogs.dart';
+import 'widgets/upgrade_sheet.dart';
 import 'widgets/web_page.dart';
 import 'package:showcaseview/showcaseview.dart';
 import 'services/firebase_service.dart';
@@ -57,6 +60,10 @@ Future<void> main() async {
 /// Both are safe to call repeatedly: the flag read is a plain select, and
 /// `touch_login_streak()` is a no-op once it has already counted today.
 Future<void> _refreshSessionState() async {
+  // First and not awaited: someone back from a UPI app is waiting for this.
+  PendingCheckout.onPaid = _checkoutPaid;
+  PendingCheckout.onUnpaid = _checkoutUnpaid;
+  unawaited(PendingCheckout.recover());
   await AppFlagsService.instance.refresh();
   // Before anything prices a derivative: an exchange holiday closes the Indian
   // session, and a closed session is what stops synthetic F&O prices drifting
@@ -69,8 +76,40 @@ Future<void> _refreshSessionState() async {
   await PlanService.instance.refresh();
   await SupabaseService().touchLoginStreak();
   await SupabaseService().recordPlatform(platformTag());
-  // A Razorpay checkout whose result was lost when Android restarted the app.
-  await PendingCheckout.recover();
+}
+
+Future<void> _checkoutPaid() async {
+  await PlanService.instance.refresh();
+  final ctx = AuthService.navigatorKey.currentContext;
+  if (ctx == null || !ctx.mounted) return;
+  await ctx.read<AuthService>().refreshUser();
+  if (!ctx.mounted) return;
+  ScaffoldMessenger.maybeOf(ctx)
+    ?..hideCurrentSnackBar()
+    ..showSnackBar(const SnackBar(
+      content: Text('Payment confirmed. Your purchase has been added to your account.'),
+      duration: Duration(seconds: 6),
+      behavior: SnackBarBehavior.floating,
+    ));
+}
+
+void _checkoutUnpaid() {
+  final ctx = AuthService.navigatorKey.currentContext;
+  if (ctx == null || !ctx.mounted) return;
+  ScaffoldMessenger.maybeOf(ctx)?.showSnackBar(SnackBar(
+    content: const Text(
+        'We have not received your payment yet. If money left your account, your purchase will be added automatically.'),
+    duration: const Duration(seconds: 10),
+    persist: false,
+    behavior: SnackBarBehavior.floating,
+    action: SnackBarAction(
+      label: 'See plans',
+      onPressed: () {
+        final nav = AuthService.navigatorKey.currentContext;
+        if (nav != null && nav.mounted) openPlans(nav);
+      },
+    ),
+  ));
 }
 
 /// The platform name for `record_platform`.
