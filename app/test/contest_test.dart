@@ -30,8 +30,11 @@ Map<String, dynamic> _contest() => {
     };
 
 class FakeContestApi implements ContestApi {
-  FakeContestApi({this.joined = false, this.canJoin = true, this.blocked, this.orderError});
+  FakeContestApi({this.joined = false, this.canJoin = true, this.blocked, this.orderError, this.lastWeek});
   bool joined;
+
+  /// Last week's ranked rows; null means there was no finished contest.
+  final List<Map<String, dynamic>>? lastWeek;
   final bool canJoin;
   final String? blocked;
   final String? orderError;
@@ -46,14 +49,14 @@ class FakeContestApi implements ContestApi {
         'entry': joined
             ? {'id': 'e1', 'cash': 900000, 'equity': 1019400, 'return_pct': 1.94, 'trades': 4, 'rank': 1, 'ranked_count': 3, 'qualified': true, 'disqualified': false}
             : null,
-        'last_finished': null,
+        'last_finished': lastWeek == null ? null : {'id': 'c0', 'slug': '2026-W50', 'title': 'Titans Cup · Week 50'},
       };
 
   @override
   Future<void> join(String contestId) async => joined = true;
 
   @override
-  Future<List<Map<String, dynamic>>> board({String? contestId, int limit = 100}) async => [
+  Future<List<Map<String, dynamic>>> board({String? contestId, int limit = 100}) async => contestId == 'c0' ? lastWeek ?? const [] : [
         {'rank': 1, 'name': 'Bilal', 'equity': 1019400, 'return_pct': 1.94, 'trades': 4, 'qualified': true, 'is_me': joined, 'badge': null},
         {'rank': 2, 'name': 'Asha', 'equity': 999500, 'return_pct': -0.05, 'trades': 3, 'qualified': true, 'is_me': false, 'badge': null},
         if (!joined) {'rank': null, 'name': 'Dev', 'equity': 1000000, 'return_pct': 0, 'trades': 1, 'qualified': false, 'is_me': true, 'badge': null},
@@ -138,6 +141,13 @@ void main() {
       expect(joinBlockedText('excluded'), contains('preview'));
     });
 
+    test('new week lasts 36 hours from the start', () {
+      final c = {'starts_at': '2026-12-20T18:30:00Z'};
+      expect(cupIsNewWeek(c, now: DateTime.utc(2026, 12, 20, 18, 0)), isFalse);
+      expect(cupIsNewWeek(c, now: DateTime.utc(2026, 12, 21, 9)), isTrue);
+      expect(cupIsNewWeek(c, now: DateTime.utc(2026, 12, 22, 6, 31)), isFalse);
+    });
+
     test('money rules match the database', () {
       expect(positionCap(_contest()), 250000);
       expect(buyCost(10000, 15), closeTo(150150, 0.001));
@@ -185,6 +195,21 @@ void main() {
       expect(find.byKey(const Key('home_cup_blocked')), findsOneWidget);
     });
 
+    testWidgets('flags a new week until the player joins', (tester) async {
+      // A key per API, so the second pump builds a fresh card instead of
+      // reusing the first card's state (which already loaded "not joined").
+      Widget at(ContestApi api) => _app(Scaffold(
+            body: ListView(children: [HomeCupCard(key: ObjectKey(api), api: api, now: () => DateTime.utc(2026, 12, 14, 10))]),
+          ));
+      await tester.pumpWidget(at(FakeContestApi()));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('home_cup_new_week')), findsOneWidget);
+
+      await tester.pumpWidget(at(FakeContestApi(joined: true)));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('home_cup_new_week')), findsNothing);
+    });
+
     testWidgets('hides itself when the contest cannot load', (tester) async {
       await tester.pumpWidget(home(_FailingContestApi()));
       await tester.pumpAndSettle();
@@ -200,6 +225,45 @@ void main() {
     });
   });
 
+  group('prompt after first trade', () {
+    Widget launcher(ContestApi api) => _app(Scaffold(
+          body: Builder(
+            builder: (context) => TextButton(
+              onPressed: () => maybeShowCupPromptAfterFirstTrade(context, api: api),
+              child: const Text('traded'),
+            ),
+          ),
+        ));
+
+    testWidgets('offers the Cup once and joins in one tap', (tester) async {
+      SharedPreferences.setMockInitialValues({});
+      final api = FakeContestApi();
+      await tester.pumpWidget(launcher(api));
+      await tester.tap(find.text('traded'));
+      await tester.pumpAndSettle();
+      expect(find.text('Nice first trade. Try the Titans Cup next?'), findsOneWidget);
+      expect(find.textContaining('42 players are in'), findsOneWidget);
+
+      await tester.tap(find.byKey(const Key('cup_prompt_join')));
+      await tester.pumpAndSettle();
+      expect(api.joined, isTrue);
+      expect(find.byKey(const Key('cup_prompt_join')), findsNothing);
+
+      // Shown once per install.
+      await tester.tap(find.text('traded'));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('cup_prompt_join')), findsNothing);
+    });
+
+    testWidgets('stays quiet when the player cannot join', (tester) async {
+      SharedPreferences.setMockInitialValues({});
+      await tester.pumpWidget(launcher(FakeContestApi(canJoin: false, blocked: 'too_new')));
+      await tester.tap(find.text('traded'));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('cup_prompt_join')), findsNothing);
+    });
+  });
+
   group('screen', () {
     testWidgets('not joined: header, join, then entry card', (tester) async {
       final api = FakeContestApi();
@@ -208,6 +272,7 @@ void main() {
 
       expect(find.text('Titans Cup · Week 51'), findsOneWidget);
       expect(find.text('42'), findsOneWidget);
+      expect(find.text('42 players have joined this week.'), findsOneWidget);
       expect(find.byKey(const Key('contest_join')), findsOneWidget);
       // Unranked caller is still shown to themselves.
       expect(find.text('Dev (you)'), findsOneWidget);
@@ -258,6 +323,31 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('You only hold 15 SOL'), findsOneWidget);
       expect(api.orders, isEmpty);
+    });
+
+    testWidgets("last week's winners show above the board", (tester) async {
+      await tester.pumpWidget(_app(ContestScreen(
+        api: FakeContestApi(lastWeek: [
+          {'rank': 2, 'name': 'Meera', 'return_pct': 3.1, 'is_me': false},
+          {'rank': 1, 'name': 'Kabir', 'return_pct': 5.42, 'is_me': false},
+          {'rank': null, 'name': 'Ravi', 'return_pct': 0, 'is_me': false},
+        ]),
+      )));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('contest_winners')), findsOneWidget);
+      expect(find.textContaining('WEEK 50'), findsOneWidget);
+      expect(find.text('Kabir'), findsOneWidget);
+      expect(find.text('+5.42%'), findsOneWidget);
+      expect(find.text('Ravi'), findsNothing);
+      // Podium order, whatever order the server sent.
+      expect(tester.getTopLeft(find.text('Kabir')).dy, lessThan(tester.getTopLeft(find.text('Meera')).dy));
+    });
+
+    testWidgets('no winners card after a week nobody was ranked in', (tester) async {
+      await tester.pumpWidget(_app(ContestScreen(api: FakeContestApi(lastWeek: const []))));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('contest_winners')), findsNothing);
+      expect(find.byKey(const Key('contest_join')), findsOneWidget);
     });
 
     testWidgets('team accounts see the Cup as a preview', (tester) async {

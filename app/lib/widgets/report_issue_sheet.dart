@@ -3,6 +3,7 @@ import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:image_picker/image_picker.dart';
+import 'package:package_info_plus/package_info_plus.dart';
 
 import '../core/theme.dart';
 import '../services/supabase_service.dart';
@@ -11,7 +12,12 @@ import '../services/supabase_service.dart';
 ///
 /// Moved out of `profile_screen.dart` unchanged, like request_feature_sheet.dart,
 /// so the home carousel can open it as well as the profile menu.
-Future<void> showReportIssueSheet(BuildContext context) {
+/// The line added under every report so the team knows where it came from.
+String reportContextLine({required String version, required String build, String? screen}) =>
+    'App $version ($build)${screen == null || screen.isEmpty ? '' : ' · screen: $screen'}';
+
+/// [screen] names where the report was opened, so the ticket says so.
+Future<void> showReportIssueSheet(BuildContext context, {String? screen}) {
   final titleController = TextEditingController();
   final descController = TextEditingController();
   XFile? pickedImage;
@@ -36,7 +42,7 @@ Future<void> showReportIssueSheet(BuildContext context) {
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Text('Report an Issue', style: GoogleFonts.ibmPlexSans(fontSize: 20, fontWeight: FontWeight.bold, color: AppColors.ink)),
+              Text('Report a problem', style: GoogleFonts.ibmPlexSans(fontSize: 20, fontWeight: FontWeight.bold, color: AppColors.ink)),
               const SizedBox(height: AppSpacing.xs),
               Text('Encountered a bug? Let us know so we can fix it.', style: GoogleFonts.ibmPlexSans(fontSize: 13, color: AppColors.ink4)),
               const SizedBox(height: AppSpacing.md),
@@ -139,10 +145,17 @@ Future<void> showReportIssueSheet(BuildContext context) {
                             if (pickedImage != null && pickedBytes != null) {
                               imageUrl = await SupabaseService().uploadTicketAttachment(pickedImage!.path, pickedBytes!);
                             }
+                            var context0 = '';
+                            try {
+                              final info = await PackageInfo.fromPlatform();
+                              context0 = reportContextLine(version: info.version, build: info.buildNumber, screen: screen);
+                            } catch (_) {
+                              context0 = screen == null ? '' : 'screen: $screen';
+                            }
                             await SupabaseService().submitSupportTicket(
                               type: 'issue',
                               title: title,
-                              content: desc,
+                              content: context0.isEmpty ? desc : '$desc\n\n$context0',
                               imageUrl: imageUrl,
                             );
                             if (context.mounted) {

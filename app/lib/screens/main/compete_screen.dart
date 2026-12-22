@@ -176,7 +176,7 @@ onTap: () {
               builder: (context, snap) {
                 if (snap.connectionState != ConnectionState.done) return const ListSkeleton();
                 if (snap.hasError) {
-                  return ErrorState(message: "We couldn't load the league. Check your connection and try again.", onRetry: _refresh);
+                  return ErrorState(message: "We couldn't load the league. Please try again.", onRetry: _refresh, error: snap.error, screen: 'weekly_league');
                 }
                 final rows = snap.data ?? const [];
                 final ranked = rows.where((r) => r['rank'] != null).toList();

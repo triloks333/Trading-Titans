@@ -13,6 +13,7 @@ import '../../services/theme_service.dart';
 import '../../services/app_flags_service.dart';
 import '../../services/plan_service.dart';
 import '../../services/currency_service.dart';
+import '../../widgets/report_issue_sheet.dart';
 import '../../widgets/auth_kit.dart';
 import '../../models/challenge.dart';
 import '../../services/supabase_service.dart';
@@ -243,6 +244,11 @@ onTap: () {
                     onTap: () => _open(const NotificationsScreen())),
                 _row(Icons.settings_outlined, 'Settings', subtitle: 'Theme, currency, markets, alerts, account, legal',
                     onTap: () => _open(const SettingsScreen())),
+                _row(Icons.bug_report_outlined, 'Report a problem', subtitle: 'Tell us what went wrong, with a screenshot if you like',
+                    onTap: () {
+                  ChurnTelemetryService.instance.recordButtonTap('profile_report_problem_row');
+                  showReportIssueSheet(context, screen: 'profile');
+                }),
               ]),
               if (user?.isAdmin == true)
                 _group('Admin', gold: true, [

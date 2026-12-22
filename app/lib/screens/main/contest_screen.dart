@@ -30,6 +30,7 @@ class _ContestScreenState extends State<ContestScreen> {
   Map<String, dynamic>? _current;
   List<Map<String, dynamic>> _board = const [];
   Map<String, dynamic>? _portfolio;
+  List<Map<String, dynamic>> _lastWinners = const [];
   Object? _error;
   bool _loading = true;
   bool _joining = false;
@@ -72,11 +73,13 @@ class _ContestScreenState extends State<ContestScreen> {
       final last = current['last_finished'] is Map ? (current['last_finished'] as Map)['id'] as String? : null;
       final board = hasLive || last != null ? await _api.board(contestId: hasLive ? null : last) : <Map<String, dynamic>>[];
       final portfolio = current['entry'] != null ? await _api.portfolio() : null;
+      final winners = hasLive && last != null ? await _lastWeekWinners(last) : const <Map<String, dynamic>>[];
       if (!mounted) return;
       setState(() {
         _current = current;
         _board = board;
         _portfolio = portfolio;
+        _lastWinners = winners;
         _loading = false;
       });
     } catch (e) {
@@ -85,6 +88,19 @@ class _ContestScreenState extends State<ContestScreen> {
         _error = e;
         _loading = false;
       });
+    }
+  }
+
+  /// Last week's podium, for the winners card. Empty when nobody was ranked,
+  /// and never a reason to fail the whole screen.
+  Future<List<Map<String, dynamic>>> _lastWeekWinners(String contestId) async {
+    try {
+      final rows = await _api.board(contestId: contestId, limit: 3);
+      final podium = rows.where((r) => ((r['rank'] as num?)?.toInt() ?? 99) <= 3).toList()
+        ..sort((a, b) => (a['rank'] as num).compareTo(b['rank'] as num));
+      return podium;
+    } catch (_) {
+      return const [];
     }
   }
 
@@ -141,7 +157,7 @@ class _ContestScreenState extends State<ContestScreen> {
   Widget _body() {
     if (_loading) return const ListSkeleton();
     if (_error != null) {
-      return ErrorState(message: "We couldn't load the contest. Check your connection and try again.", onRetry: _load);
+      return ErrorState(message: "We couldn't load the contest. Please try again.", onRetry: _load, error: _error, screen: 'titans_cup');
     }
     final contest = _contest;
     return RefreshIndicator(
@@ -150,6 +166,7 @@ class _ContestScreenState extends State<ContestScreen> {
         if (contest == null) _noContest() else ...[
           _header(contest),
           if (_entry == null) _joinCard(contest) else _myCard(contest, _entry!),
+          if (_lastWinners.isNotEmpty) _winnersCard(),
           _tabs(),
           ...switch (_tab) {
             _Tab.board => _boardRows(),
@@ -161,7 +178,8 @@ class _ContestScreenState extends State<ContestScreen> {
     );
   }
 
-  Widget _card({required Widget child, Color? color, Color? border}) => Container(
+  Widget _card({Key? key, required Widget child, Color? color, Color? border}) => Container(
+        key: key,
         margin: const EdgeInsets.fromLTRB(AppSpacing.lg, AppSpacing.md, AppSpacing.lg, 0),
         padding: const EdgeInsets.all(AppSpacing.lg),
         decoration: BoxDecoration(
@@ -237,6 +255,14 @@ class _ContestScreenState extends State<ContestScreen> {
         Text('Everyone starts with the same ${Money.wallet((c['starting_cash'] as num?) ?? 0)}', style: AppText.bodyBold),
         const SizedBox(height: AppSpacing.xs),
         Text('Your main wallet is not touched. Highest balance on Sunday night wins a badge and XP.', style: AppText.body),
+        if (((_current?['entrants'] as num?) ?? 0) > 0) ...[
+          const SizedBox(height: AppSpacing.xs),
+          Text(
+            '${_current!['entrants']} player${_current!['entrants'] == 1 ? ' has' : 's have'} joined this week.',
+            key: const Key('contest_entrants_line'),
+            style: AppText.bodyBold,
+          ),
+        ],
         const SizedBox(height: AppSpacing.md),
         if (canJoin)
           SizedBox(
@@ -279,6 +305,33 @@ class _ContestScreenState extends State<ContestScreen> {
             label: const Text('Trade'),
           ),
         ),
+      ]),
+    );
+  }
+
+  Widget _winnersCard() {
+    final last = _current?['last_finished'];
+    final title = last is Map ? '${last['title'] ?? ''}' : '';
+    return _card(
+      key: const Key('contest_winners'),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Text("LAST WEEK'S WINNERS${title.isEmpty ? '' : ' · $title'}".toUpperCase(), style: AppText.sectionLabel),
+        const SizedBox(height: AppSpacing.sm),
+        for (final r in _lastWinners)
+          Padding(
+            padding: const EdgeInsets.symmetric(vertical: 4),
+            child: Row(children: [
+              Icon(Icons.emoji_events_rounded, size: 18, color: switch ((r['rank'] as num).toInt()) {
+                1 => AppColors.titanGold,
+                2 => AppColors.ink4,
+                _ => AppColors.ink3,
+              }),
+              const SizedBox(width: AppSpacing.sm),
+              SizedBox(width: 28, child: Text('#${r['rank']}', style: AppFonts.mono(size: 13, weight: FontWeight.w600, color: AppColors.ink))),
+              Expanded(child: Text('${r['name'] ?? 'Titan'}${r['is_me'] == true ? ' (you)' : ''}', style: AppText.bodyBold, overflow: TextOverflow.ellipsis)),
+              Text(contestPct(r['return_pct'] as num?), style: AppFonts.mono(size: 13, weight: FontWeight.w600, color: ((r['return_pct'] as num?) ?? 0) >= 0 ? AppColors.bull : AppColors.bear)),
+            ]),
+          ),
       ]),
     );
   }
