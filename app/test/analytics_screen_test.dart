@@ -74,7 +74,7 @@ void main() {
     await tester.pumpWidget(MaterialApp(theme: AppTheme.darkTheme, home: AnalyticsScreen(orders: _orders)));
     await tester.pumpAndSettle();
 
-    for (final t in ['Win rate', 'Profit factor', 'Trades', 'Avg win', 'Avg loss', 'Max drawdown', 'EQUITY CURVE · REALISED', 'P&L BY MARKET']) {
+    for (final t in ['Win rate', 'Profit factor', 'Trades', 'Avg win', 'Avg loss', 'Max drawdown', 'EQUITY CURVE · REALISED', 'P&L BY MARKET · BOOKED', 'CLOSED TRADES · BOOKED']) {
       expect(find.text(t), findsOneWidget, reason: t);
     }
     expect(find.text('50%'), findsOneWidget);
