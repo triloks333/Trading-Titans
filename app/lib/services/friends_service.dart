@@ -160,7 +160,6 @@ class FriendsService {
 
   /// The server marks text meant for people with 'friends: '. Anything else
   /// (a constraint name, a permission error) gets generic copy.
-  @visibleForTesting
   static String readableFailure(Object error) {
     final raw = error is PostgrestException ? error.message : '$error';
     final at = raw.indexOf('friends: ');
