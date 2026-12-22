@@ -47,6 +47,7 @@ class _ChatScreenState extends State<ChatScreen> {
   List<ChatMessage> _messages = const [];
   Set<String> _deletedForMeIds = {};
   ChatMessage? _editingMessage;
+  ChatMessage? _replyingTo;
   RealtimeChannel? _channel;
   bool _loading = true;
   bool _sending = false;
@@ -162,6 +163,7 @@ class _ChatScreenState extends State<ChatScreen> {
 
   void _startEditing(ChatMessage message) {
     setState(() {
+      _replyingTo = null;
       _editingMessage = message;
       _controller.text = message.body ?? '';
       _controller.selection = TextSelection.fromPosition(
@@ -176,6 +178,12 @@ class _ChatScreenState extends State<ChatScreen> {
       _editingMessage = null;
     });
     _controller.clear();
+  }
+
+  void _startReply(ChatMessage message) {
+    if (_editingMessage != null) _cancelEditing();
+    setState(() => _replyingTo = message);
+    _focusNode.requestFocus();
   }
 
   Future<void> _checkMuteStatus() async {
@@ -195,10 +203,6 @@ class _ChatScreenState extends State<ChatScreen> {
   void _onTextChanged() {
     final auth = context.read<AuthService>();
     final isAdmin = auth.user?.isAdmin == true;
-    if (!isAdmin) {
-      _hideOverlays();
-      return;
-    }
 
     final text = _controller.text;
     final selection = _controller.selection;
@@ -223,8 +227,13 @@ class _ChatScreenState extends State<ChatScreen> {
           _showSlashOverlay = false;
         });
       }
-      _searchUsers(query);
-    } else if (slashMatch != null) {
+      if (isAdmin) {
+        _searchUsers(query);
+      } else {
+        setState(() => _taggableUsers = ChatService.taggableFrom(
+            _displayMessages, myId: auth.user?.id, query: query));
+      }
+    } else if (isAdmin && slashMatch != null) {
       final query = slashMatch.group(1) ?? '';
       setState(() {
         _slashQuery = query.toLowerCase();
@@ -310,7 +319,7 @@ class _ChatScreenState extends State<ChatScreen> {
   }
 
   /// Chat notification controls: unmute, or mute for 8h / 1 day / 1 week.
-  /// @everyone priority alerts and direct mentions always get through.
+  /// Muting silences mentions and replies; only @everyone still gets through.
   Future<void> _showNotificationMuteSheet() async {
     final isMuted = await ChatService.isChatMuted();
     if (!mounted) return;
@@ -335,13 +344,13 @@ class _ChatScreenState extends State<ChatScreen> {
             padding: const EdgeInsets.fromLTRB(AppSpacing.xl, 0, AppSpacing.xl, AppSpacing.sm),
             child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
               Text('Chat notifications', style: AppFonts.sans(size: 18, weight: FontWeight.w700, color: AppColors.ink)),
-              Text(isMuted ? 'Muted' : 'Active: tray alerts for new messages', style: AppText.bodySmall),
+              Text(isMuted ? 'Muted' : 'Active', style: AppText.bodySmall),
             ]),
           ),
           ListTile(
             leading: Icon(Icons.notifications_active_outlined, color: AppColors.goldMid),
-            title: Text('All messages', style: AppText.bodyBold),
-            subtitle: Text('Receive tray alerts for all community messages', style: AppText.bodySmall),
+            title: Text('Mentions and replies', style: AppText.bodyBold),
+            subtitle: Text('Alerts only when someone mentions you or replies to you', style: AppText.bodySmall),
             trailing: isMuted ? null : Icon(Icons.check_rounded, color: AppColors.goldMid),
             onTap: () => isMuted
                 ? act(sheet, ChatService.unmuteNotifications, 'Notifications unmuted.')
@@ -361,7 +370,7 @@ class _ChatScreenState extends State<ChatScreen> {
               Icon(Icons.campaign_rounded, size: 16, color: AppColors.titanGold),
               const SizedBox(width: AppSpacing.sm),
               Expanded(
-                child: Text('@everyone priority alerts and direct @mentions still notify you.',
+                child: Text('@everyone announcements still notify you when muted.',
                     style: AppFonts.sans(size: 12, color: AppColors.titanGold)),
               ),
             ]),
@@ -373,8 +382,9 @@ class _ChatScreenState extends State<ChatScreen> {
 
   Widget _mentionOverlayWidget() {
     final matchesQuery = _mentionQuery.toLowerCase();
-    final showEveryone =
-        'everyone'.contains(matchesQuery) || matchesQuery.isEmpty;
+    final isAdmin = context.read<AuthService>().user?.isAdmin == true;
+    final showEveryone = isAdmin && 'everyone'.contains(matchesQuery);
+    if (!showEveryone && _taggableUsers.isEmpty) return const SizedBox.shrink();
 
     return Container(
       constraints: const BoxConstraints(maxHeight: 230),
@@ -404,7 +414,7 @@ class _ChatScreenState extends State<ChatScreen> {
                     size: 14, color: AppColors.imperialGold),
                 const SizedBox(width: 6),
                 Text(
-                  'TAG A MEMBER · ADMIN ONLY',
+                  'TAG A MEMBER',
                   style: GoogleFonts.ibmPlexSans(
                     fontSize: 11,
                     fontWeight: FontWeight.w700,
@@ -423,7 +433,8 @@ class _ChatScreenState extends State<ChatScreen> {
           ),
           const Divider(height: 1),
           Flexible(
-            child: ListView(
+            // Tap feedback paints on this, not behind the coloured box above.
+            child: Material(type: MaterialType.transparency, child: ListView(
               shrinkWrap: true,
               padding: EdgeInsets.zero,
               children: [
@@ -525,7 +536,7 @@ class _ChatScreenState extends State<ChatScreen> {
                   ),
                 ),
               ],
-            ),
+            )),
           ),
         ],
       ),
@@ -699,6 +710,10 @@ class _ChatScreenState extends State<ChatScreen> {
           authorIsAdmin: current.authorIsAdmin,
           editedAt: DateTime.now().toUtc(),
           actionRoute: current.actionRoute,
+          replyToId: current.replyToId,
+          replyAuthorName: current.replyAuthorName,
+          replyBody: current.replyBody,
+          replyKind: current.replyKind,
         );
         setState(() {
           final copy = List<ChatMessage>.from(_messages);
@@ -718,13 +733,14 @@ class _ChatScreenState extends State<ChatScreen> {
     final detectedRoute =
         ChatRouteMeta.find(explicitRoute, text)?.slashCommand;
     final error = await ChatService.instance
-        .sendText(text, actionRoute: detectedRoute);
+        .sendText(text, actionRoute: detectedRoute, replyToId: _replyingTo?.id);
     if (!mounted) return;
     setState(() => _sending = false);
     if (error != null) {
       _tell(error);
       return;
     }
+    setState(() => _replyingTo = null);
     _selectedActionRoute = null;
     _hideOverlays();
     // Cleared only on success, so a refused message is not lost and can be edited.
@@ -752,6 +768,7 @@ class _ChatScreenState extends State<ChatScreen> {
       bytes: bytes,
       extension: ext.isEmpty ? 'jpg' : ext,
       caption: _controller.text,
+      replyToId: _replyingTo?.id,
     );
     if (!mounted) return;
     setState(() => _sending = false);
@@ -759,6 +776,7 @@ class _ChatScreenState extends State<ChatScreen> {
       _tell(error);
       return;
     }
+    setState(() => _replyingTo = null);
     _controller.clear();
   }
 
@@ -774,6 +792,15 @@ class _ChatScreenState extends State<ChatScreen> {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
+            if (!auth.isGuest && _mutedUntil == null)
+              ListTile(
+                leading: Icon(Icons.reply_rounded, color: AppColors.goldMid),
+                title: Text('Reply', style: AppFonts.sans(size: 15, color: AppColors.ink)),
+                onTap: () {
+                  Navigator.pop(sheet);
+                  _startReply(message);
+                },
+              ),
             if (isMine && message.kind == 'text')
               ListTile(
                 leading:
@@ -1134,6 +1161,16 @@ class _ChatScreenState extends State<ChatScreen> {
                 ],
               ]),
             ),
+          if (message.isReply)
+            Container(
+              margin: const EdgeInsets.only(top: 2, bottom: 4),
+              padding: const EdgeInsets.symmetric(horizontal: AppSpacing.sm, vertical: 4),
+              decoration: BoxDecoration(
+                color: AppColors.cream,
+                border: Border(left: BorderSide(color: AppColors.goldMid, width: 3)),
+              ),
+              child: _quote(message.replyAuthorName, message.replySnippet),
+            ),
           if (message.isImage && message.mediaPath != null) _media(message.mediaPath!, message),
           if (message.isVoice)
             Padding(
@@ -1178,6 +1215,23 @@ class _ChatScreenState extends State<ChatScreen> {
       Flexible(child: bubble),
     ]);
   }
+
+  /// The name and one line of the message being answered.
+  Widget _quote(String? author, String snippet) => Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          if (author != null)
+            Text(author,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: AppFonts.sans(size: 11.5, weight: FontWeight.w600, color: AppColors.goldMid)),
+          Text(snippet,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: AppFonts.sans(size: 12, color: AppColors.ink3)),
+        ],
+      );
 
   Widget _buildMessageText(String body, bool isMine) {
     final spans = <InlineSpan>[];
@@ -1408,6 +1462,25 @@ class _ChatScreenState extends State<ChatScreen> {
                     ),
                   ],
                 ),
+              ),
+
+            if (_replyingTo case final target?)
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
+                decoration: BoxDecoration(
+                  color: AppColors.goldPale,
+                  border: Border(bottom: BorderSide(color: AppColors.birch)),
+                ),
+                child: Row(children: [
+                  Icon(Icons.reply_rounded, size: 15, color: AppColors.goldMid),
+                  const SizedBox(width: AppSpacing.sm),
+                  Expanded(child: _quote('Replying to ${target.authorName ?? 'Titan'}', target.snippet)),
+                  IconButton(
+                    icon: Icon(Icons.close, size: 17, color: AppColors.ink4),
+                    tooltip: 'Cancel reply',
+                    onPressed: () => setState(() => _replyingTo = null),
+                  ),
+                ]),
               ),
 
             // Composer Controls

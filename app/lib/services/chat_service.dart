@@ -20,6 +20,10 @@ class ChatMessage {
     this.authorIsAdmin = false,
     this.editedAt,
     this.actionRoute,
+    this.replyToId,
+    this.replyAuthorName,
+    this.replyBody,
+    this.replyKind,
   });
 
   final String id;
@@ -47,6 +51,13 @@ class ChatMessage {
   /// Optional in-app route tag (/top-up, /mentorship, etc.) attached to the message.
   final String? actionRoute;
 
+  /// The message this one answers. The other reply fields are null when that
+  /// message has since been removed.
+  final String? replyToId;
+  final String? replyAuthorName;
+  final String? replyBody;
+  final String? replyKind;
+
   /// Reads a row from `public.chat_feed`, which already carries the author's name
   /// and tier as flat columns.
   static ChatMessage fromRow(Map<String, dynamic> row) {
@@ -68,15 +79,33 @@ class ChatMessage {
           ? DateTime.tryParse('${row['edited_at']}')?.toLocal()
           : null,
       actionRoute: row['action_route'] as String?,
+      replyToId: row['reply_to_id'] as String?,
+      replyAuthorName: row['reply_author_name'] as String?,
+      replyBody: row['reply_body'] as String?,
+      replyKind: row['reply_kind'] as String?,
     );
   }
 
   bool get isImage => kind == 'image';
   bool get isVoice => kind == 'voice';
   bool get isEdited => editedAt != null;
+  bool get isReply => replyToId != null;
+
+  /// One line standing in for this message, for the bar above the composer.
+  String get snippet => snippetFor(kind, body);
+
+  /// One line standing in for the message this one answers.
+  String get replySnippet =>
+      replyKind == null ? 'Message removed' : snippetFor(replyKind!, replyBody);
+
+  static String snippetFor(String kind, String? body) {
+    final text = (body ?? '').replaceAll(RegExp(r'\s+'), ' ').trim();
+    if (text.isNotEmpty) return text;
+    return switch (kind) { 'image' => 'Photo', 'voice' => 'Voice note', _ => 'Message' };
+  }
 }
 
-/// A user returned for admin @autocomplete mentions.
+/// Someone who can be @mentioned in the room.
 class ChatTaggableUser {
   final String id;
   final String name;
@@ -160,7 +189,8 @@ class ChatService {
   /// Reads go through `public.chat_feed`, not `chat_messages`.
   static const String _columns =
       'id, user_id, kind, body, media_path, duration_ms, created_at, '
-      'author_name, author_tier, author_is_admin, edited_at, action_route';
+      'author_name, author_tier, author_is_admin, edited_at, action_route, '
+      'reply_to_id, reply_author_name, reply_body, reply_kind';
 
   static const String _view = 'chat_feed';
 
@@ -215,12 +245,15 @@ class ChatService {
 
   /// Posts a text message with optional attached route. Returns null on success,
   /// or the reason it was refused.
-  Future<String?> sendText(String body, {String? actionRoute}) async {
+  Future<String?> sendText(String body, {String? actionRoute, String? replyToId}) async {
     final text = body.trim();
     if (text.isEmpty) return 'Type something first.';
     final payload = <String, dynamic>{'kind': 'text', 'body': text};
     if (actionRoute != null && actionRoute.isNotEmpty) {
       payload['action_route'] = actionRoute;
+    }
+    if (replyToId != null && replyToId.isNotEmpty) {
+      payload['reply_to_id'] = replyToId;
     }
     return _insert(payload);
   }
@@ -246,6 +279,7 @@ class ChatService {
     required Uint8List bytes,
     required String extension,
     String? caption,
+    String? replyToId,
   }) async {
     final path = await _upload(bytes, extension, contentTypeFor(extension));
     if (path == null) return 'That image could not be uploaded.';
@@ -254,6 +288,7 @@ class ChatService {
       'kind': 'image',
       'media_path': path,
       'body': (text == null || text.isEmpty) ? null : text,
+      'reply_to_id': ?replyToId,
     });
   }
 
@@ -372,6 +407,25 @@ class ChatService {
       debugPrint('ChatService.myMutedUntil failed: $e');
       return null;
     }
+  }
+
+  /// Who a member can tag: people whose messages are on screen, newest first.
+  /// The full member list stays with admins ([getTaggableUsers]).
+  static List<ChatTaggableUser> taggableFrom(
+    List<ChatMessage> newestFirst, {
+    required String? myId,
+    String query = '',
+  }) {
+    final q = query.trim().toLowerCase();
+    final seen = <String>{};
+    return [
+      for (final m in newestFirst)
+        if (m.userId != myId &&
+            (m.authorName ?? '').trim().isNotEmpty &&
+            m.authorName!.toLowerCase().contains(q) &&
+            seen.add(m.userId))
+          ChatTaggableUser(id: m.userId, name: m.authorName!.trim(), isAdmin: m.authorIsAdmin),
+    ];
   }
 
   /// Admin-only: searches registered users to tag in the chat room.

@@ -298,7 +298,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 _item(Icons.notifications_none_rounded, 'Notification inbox',
                     sub: 'Switched-off types still land here', onTap: () => _push(const NotificationsScreen())),
                 _item(Icons.chat_bubble_outline_rounded, 'Titans Room chat',
-                    sub: '@everyone and @mentions always notify',
+                    sub: 'Alerts for mentions, replies and @everyone',
                     value: _chatMuted == null ? null : (_chatMuted! ? 'Muted' : 'Active'),
                     onTap: () => _push(const ChatScreen())),
               ]),
