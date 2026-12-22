@@ -1,4 +1,4 @@
-import { cacheKeyFor } from '../core/symbols'
+import { cacheKeyFor, historySymbol, isOption } from '../core/symbols'
 import { fromMarketQuote } from './quote'
 import type { Market, Sample } from '../core/types'
 
@@ -48,9 +48,17 @@ export function streamLive(
 ): LiveStream {
   return market === 'crypto'
     ? streamCrypto(cacheKeyFor(symbol, market), onTick, anchor ?? 0)
-    : // An option charts its underlying; asking for the contract would put its
-      // premium on the underlying's candles.
-      pollQuote(market === 'stock' ? cacheKeyFor(symbol, market) : symbol, market, onTick)
+    : // An option is priced as the contract its candles are drawn for; asking for the
+      // underlying would put the share's price on them.
+      pollQuote(
+        isOption(symbol, market)
+          ? historySymbol(symbol, market)
+          : market === 'stock'
+            ? cacheKeyFor(symbol, market)
+            : symbol,
+        market,
+        onTick,
+      )
 }
 
 function pollQuote(symbol: string, market: Market, onTick: (t: Sample) => void): LiveStream {

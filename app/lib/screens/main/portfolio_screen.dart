@@ -10,6 +10,7 @@ import '../../core/option_pricing.dart';
 import '../../models/portfolio.dart';
 import '../../models/position_model.dart';
 import '../../services/market_service.dart';
+import '../../services/option_vol_service.dart';
 import '../../services/price_store.dart';
 import '../../services/supabase_service.dart';
 import '../../services/auth_service.dart';
@@ -25,6 +26,7 @@ import '../../models/quote.dart';
 import '../../widgets/auth_kit.dart';
 import '../../widgets/skeleton.dart';
 import '../../widgets/empty_state.dart';
+import '../../widgets/fo_position_row.dart';
 import '../../services/churn_telemetry_service.dart';
 import '../../services/action_reaction_engine.dart';
 import '../../services/nav_tab_service.dart';
@@ -122,6 +124,7 @@ class _PortfolioScreenState extends State<PortfolioScreen> {
       
       // Fetch quotes for all required symbols (using underlying symbols for options and futures)
       final uniqueSymbols = _underlyingsOf(holdingsData, foPositionsData);
+      await OptionVolService.ensure([for (final p in foPositionsData) if (p.instrumentType == 'OPTION') underlyingOf(p)]);
 
       _priced = uniqueSymbols;
       final quoteMap = await _fetchQuoteMap(uniqueSymbols);
@@ -165,6 +168,7 @@ class _PortfolioScreenState extends State<PortfolioScreen> {
       await auth.refreshUser();
       
       final uniqueSymbols = _underlyingsOf(holdingsData, foPositionsData);
+      await OptionVolService.ensure([for (final p in foPositionsData) if (p.instrumentType == 'OPTION') underlyingOf(p)]);
 
       _priced = uniqueSymbols;
       final quoteMap = await _fetchQuoteMap(uniqueSymbols);
@@ -238,6 +242,8 @@ class _PortfolioScreenState extends State<PortfolioScreen> {
         spot: spot,
         daysToExpiry: daysLeft,
         entryPrice: pos.avgEntryPrice,
+        underlying: underlyingOf(pos),
+        expiry: pos.expiry,
       );
 
   // Helper to estimate F&O position previous close price
@@ -918,30 +924,16 @@ class _PortfolioScreenState extends State<PortfolioScreen> {
     );
   }
 
-  Widget _foRow(FoPosition pos) {
-    final est = _estimateFoPrice(pos);
-    final pnl = pos.unrealizedPnl(est), pct = pos.unrealizedPnlPct(est);
-    final name = pos.instrumentType == 'OPTION'
-        ? '${underlyingOf(pos)} ${pos.strikePrice.toStringAsFixed(0)} ${pos.optionType}'
-        : '${underlyingOf(pos)} FUT';
-    return _row(
-      symbol: name,
-      tags: [
-        _tag('NFO'),
-        _tag(pos.netQty > 0 ? 'LONG' : 'SHORT',
-            fg: pos.netQty > 0 ? AppColors.bull : AppColors.bear, bg: pos.netQty > 0 ? AppColors.bullLight : AppColors.bearLight),
-      ],
-      qtyAvg: '${pos.netQty.abs()} lot × ${pos.lotSize} @ ${Money.wallet(pos.avgEntryPrice, decimals: 2)}',
-      value: Money.wallet(_foCurrentValue(pos), decimals: 2),
-      pnl: '${_fmtSigned(pnl)} (${pct >= 0 ? '+' : '−'}${pct.abs().toStringAsFixed(2)}%)',
-      up: pnl >= 0,
-      onTap: () {
-        ChurnTelemetryService.instance.recordButtonTap('portfolio_holding_row_tap', extra: {'sym': pos.symbol});
-        _openFo(pos);
-      },
-      onExit: () => _exitFo(pos),
-    );
-  }
+  Widget _foRow(FoPosition pos) => FoPositionRow(
+        position: pos,
+        price: _estimateFoPrice(pos),
+        value: _foCurrentValue(pos),
+        onTap: () {
+          ChurnTelemetryService.instance.recordButtonTap('portfolio_holding_row_tap', extra: {'sym': pos.symbol});
+          _openFo(pos);
+        },
+        onExit: () => _exitFo(pos),
+      );
 
   Widget _empty(String title, String message, String? action) => SizedBox(
         height: 240,

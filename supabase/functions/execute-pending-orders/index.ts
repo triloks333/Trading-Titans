@@ -5,6 +5,7 @@ import { isRestingLimit, resolveFillPrice } from "../_shared/fill_price.ts";
 import { chargesFor, quantityForAmount } from "../_shared/charges.ts";
 import { stopReached } from "../_shared/stop_order.ts";
 import { pickLotSize } from "../_shared/lot_size.ts";
+import { loadVols, pickVol } from "../_shared/option_vol.ts";
 import { cryptoUnderlying } from "../_shared/crypto_symbol.ts";
 // Session window lives in _shared so the four functions that gate on it cannot
 // drift apart again; the old inline copy closed at 15:15 instead of 15:30.
@@ -71,11 +72,11 @@ function extractUnderlying(symbolRaw: string): string {
 }
 
 function nCDF(x: number): number { const t = 1 / (1 + 0.2316419 * Math.abs(x)); const d = 0.3989422804 * Math.exp(-x * x / 2); const p = d * t * (0.31938153 + t * (-0.356563782 + t * (1.781477937 + t * (-1.821255978 + t * 1.330274429)))); return x >= 0 ? 1 - p : p; }
-function bs(opt: string, spot: number, strike: number, T: number): number {
+function bs(opt: string, spot: number, strike: number, T: number, sig: number): number {
   if (spot <= 0 || strike <= 0) return 0.05;
   const intrinsic = opt === "CE" ? Math.max(0, spot - strike) : Math.max(0, strike - spot);
   if (T <= 0) return Math.max(0.05, Math.round(intrinsic * 100) / 100);
-  const r = 0.065, sig = 0.25;
+  const r = 0.065;
   const d1 = (Math.log(spot / strike) + (r + 0.5 * sig * sig) * T) / (sig * Math.sqrt(T));
   const d2 = d1 - sig * Math.sqrt(T);
   let p;
@@ -83,7 +84,7 @@ function bs(opt: string, spot: number, strike: number, T: number): number {
   else p = strike * Math.exp(-r * T) * nCDF(-d2) - spot * nCDF(-d1);
   return Math.max(0.05, Math.max(intrinsic, Math.round(p * 100) / 100));
 }
-function optionPremium(opt: string, spot: number, strike: number, days: number): number { return bs(opt, spot, strike, Math.max(0.0001, days) / 365); }
+function optionPremium(opt: string, spot: number, strike: number, days: number, vol: number): number { return bs(opt, spot, strike, Math.max(0.0001, days) / 365, vol); }
 function futurePrice(spot: number, days: number): number { if (spot <= 0 || days <= 0) return spot; return spot * (1 + 0.065 * (days / 365)); }
 function daysToExpiry(e: string | null): number | null {
   if (!e || e === "PERPETUAL") return null;
@@ -305,9 +306,12 @@ serve(async (req) => {
       // live spot and the placement-time reference price, so the marketability
       // test below compares like with like: `execution_reference_price` stores
       // the underlying spot, while a derivative's limit is on the premium.
+      const vol = itype === "OPTION"
+        ? pickVol(await loadVols(underlyingKey, async (u) => (await supabase.rpc("option_vols", { p_underlying: u })).data), o.expiry_date, Number(o.strike_price ?? 0))
+        : 0;
       const priceFor = (s: number): number => {
         if (itype === "FUTURE") return futurePrice(s, daysToExpiry(o.expiry_date) ?? 15);
-        if (itype === "OPTION") return optionPremium(o.option_type || "CE", s, Number(o.strike_price ?? 0), daysToExpiry(o.expiry_date) ?? 7);
+        if (itype === "OPTION") return optionPremium(o.option_type || "CE", s, Number(o.strike_price ?? 0), daysToExpiry(o.expiry_date) ?? 7, vol);
         return s;
       };
 
