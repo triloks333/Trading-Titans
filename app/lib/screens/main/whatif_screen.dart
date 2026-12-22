@@ -3,143 +3,256 @@ import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:google_fonts/google_fonts.dart';
+import 'package:intl/intl.dart';
 
+import '../../core/currency.dart';
+import '../../core/market_hours.dart';
 import '../../core/money.dart';
 import '../../core/theme.dart';
-import '../../services/market_service.dart';
+import '../../core/whatif_math.dart';
+import '../../services/app_flags_service.dart';
 import '../../services/churn_telemetry_service.dart';
+import '../../services/plan_service.dart';
 import '../../services/supabase_service.dart';
 import '../../services/theme_service.dart';
+import '../../services/whatif_service.dart';
 import '../../widgets/auth_kit.dart';
-import '../../widgets/empty_state.dart';
 import '../../widgets/upgrade_sheet.dart';
-import '../../services/plan_service.dart';
+import '../../widgets/whatif_chart.dart';
+import '../../widgets/whatif_search_sheet.dart';
 import 'stock_detail_screen.dart';
 
-/// Compound annual growth rate in percent.
-double whatIfCagr(double invested, double value, int years) =>
-    invested <= 0 || value <= 0 || years <= 0 ? 0 : (math.pow(value / invested, 1 / years) - 1) * 100;
+/// Counts one use against the free daily limit; false when it is used up.
+typedef WhatIfMeter = Future<bool> Function(String ref);
 
-/// The same money in a fixed deposit compounding yearly at [ratePct].
-double fixedDepositValue(double amount, int years, {double ratePct = 7}) => amount * math.pow(1 + ratePct / 100, years);
+typedef _Pick = ({String symbol, String name});
 
-typedef WhatIfSimulator = Future<Map<String, dynamic>?> Function(String symbol, String market, double amount, int years);
+const _europe = 'europe';
+
+/// Market key, tab name, and the picks shown under it, best known first.
+const List<(String, String, List<_Pick>)> _markets = [
+  (MarketHours.stock, 'India', [
+    (symbol: 'RELIANCE', name: 'Reliance'), (symbol: 'TCS', name: 'TCS'), (symbol: 'HDFCBANK', name: 'HDFC Bank'),
+    (symbol: 'INFY', name: 'Infosys'), (symbol: 'NIFTY', name: 'Nifty 50'),
+  ]),
+  (MarketHours.usStock, 'US', [
+    (symbol: 'AAPL', name: 'Apple'), (symbol: 'NVDA', name: 'NVIDIA'), (symbol: 'TSLA', name: 'Tesla'),
+    (symbol: 'MSFT', name: 'Microsoft'), (symbol: 'AMZN', name: 'Amazon'),
+  ]),
+  (_europe, 'Europe', [
+    (symbol: 'ASML.AS', name: 'ASML'), (symbol: 'MC.PA', name: 'LVMH'), (symbol: 'SAP.DE', name: 'SAP'),
+    (symbol: 'RACE.MI', name: 'Ferrari'), (symbol: 'SHEL.L', name: 'Shell'),
+  ]),
+  (MarketHours.pakistanStock, 'Pakistan', [
+    (symbol: 'LUCK.KA', name: 'Lucky Cement'), (symbol: 'OGDC.KA', name: 'OGDC'), (symbol: 'HBL.KA', name: 'Habib Bank'),
+    (symbol: 'SYS.KA', name: 'Systems'), (symbol: 'FFC.KA', name: 'Fauji Fertilizer'),
+  ]),
+  (MarketHours.crypto, 'Crypto', [
+    (symbol: 'BTC', name: 'Bitcoin'), (symbol: 'ETH', name: 'Ethereum'), (symbol: 'SOL', name: 'Solana'),
+    (symbol: 'DOGE', name: 'Dogecoin'), (symbol: 'XRP', name: 'XRP'),
+  ]),
+  (MarketHours.commodity, 'Gold & more', [
+    (symbol: 'GC=F', name: 'Gold'), (symbol: 'SI=F', name: 'Silver'), (symbol: 'CL=F', name: 'Crude Oil'),
+    (symbol: 'NG=F', name: 'Natural Gas'), (symbol: 'HG=F', name: 'Copper'),
+  ]),
+];
+
+const _notes = {
+  MarketHours.pakistanStock: 'Some companies, such as Hub Power, are missing because our price source has no history for them.',
+  _europe: 'Covers 21 exchanges, from London and Paris to Warsaw and Istanbul.',
+};
 
 class WhatIfScreen extends StatefulWidget {
-  const WhatIfScreen({super.key, this.simulate});
+  const WhatIfScreen({super.key, this.service, this.meter});
 
-  /// Replaces the `whatif` function call (tests).
-  final WhatIfSimulator? simulate;
+  /// Replace the history service and the free-use counter (tests).
+  final WhatIfService? service;
+  final WhatIfMeter? meter;
 
   @override
   State<WhatIfScreen> createState() => _WhatIfScreenState();
 }
 
 class _WhatIfScreenState extends State<WhatIfScreen> {
-  static const _years = [1, 3, 5, 7, 10];
-  static const _picks = {'stock': ['RELIANCE', 'TCS', 'HDFCBANK', 'INFY'], 'crypto': ['BTC', 'ETH', 'SOL', 'XRP']};
+  static const _years = [1, 3, 5, 10];
 
-  String _symbol = 'RELIANCE';
-  String _market = 'stock';
-  int _yearsAgo = 5;
-  bool _busy = false;
-  bool _lockedOut = false;
-  Map<String, dynamic>? _result;
-  List<double> _growth = const [];
-  Timer? _debounce;
-  final _amountController = TextEditingController(text: '10000');
+  late final WhatIfService _service = widget.service ?? WhatIfService.instance;
+  final Currency _home = Money.display;
+  bool get _south => _home == Currency.inr || _home == Currency.pkr;
 
-  double get _amount => double.tryParse(_amountController.text.replaceAll(',', '')) ?? 0;
+  // Opens on a stock the person is likely to know.
+  late String _market = switch (_home) {
+    Currency.inr => MarketHours.stock,
+    Currency.usd => MarketHours.usStock,
+    Currency.eur => _europe,
+    Currency.pkr => MarketHours.pakistanStock,
+  };
+  late _Pick _pick = _picks.first;
+  late final String _example = '$_market:${_pick.symbol}';
+
+  int? _yearsAgo = 5; // null with no _date means as far back as it goes
+  DateTime? _date;
+  bool _monthly = false;
+  late final _amount = TextEditingController(text: _south ? '10000' : '1000');
+
+  bool _loading = false, _locked = false;
+  int _request = 0;
+  WhatIfSeries? _series, _bench;
+  WhatIfFailure? _failure;
+
+  List<_Pick> get _picks => _markets.firstWhere((m) => m.$1 == _market).$3;
+  double get _money => double.tryParse(_amount.text.replaceAll(',', '')) ?? 0;
+
+  /// The index the stock is measured against, in the same currency.
+  (String, String, String) get _benchmark => switch (_market) {
+        MarketHours.stock => ('NIFTY', MarketHours.stock, 'Nifty 50'),
+        MarketHours.usStock => ('^GSPC', MarketHours.usStock, 'S&P 500'),
+        _europe => ('^STOXX', _europe, 'Europe 600'),
+        _ when _home == Currency.inr => ('NIFTY', MarketHours.stock, 'Nifty 50'),
+        _ => ('^GSPC', MarketHours.usStock, 'S&P 500'),
+      };
 
   @override
   void initState() {
     super.initState();
-    _run();
+    _example; // fixed before anything can change the pick
+    _load();
   }
 
   @override
   void dispose() {
-    _amountController.dispose();
-    _debounce?.cancel();
+    _amount.dispose();
     super.dispose();
   }
 
-  /// Re-runs on every change; a stale answer for a previous input is dropped.
-  Future<void> _run() async {
-    final amount = _amount, years = _yearsAgo, symbol = _symbol, market = _market;
-    if (amount <= 0) {
-      setState(() => _result = null);
-      return;
-    }
-    setState(() => _busy = true);
-    // Free accounts get one What-If a day. A "use" is one stock and period on one
-    // day; changing only the amount re-scales the same answer, so it is free.
-    if (widget.simulate == null && PlanService.instance.limitFor(PlanFeature.whatIf) != null) {
-      final day = DateTime.now().toIso8601String().substring(0, 10);
-      try {
-        final res = await SupabaseService().client.rpc('use_feature', params: {'p_feature': PlanFeature.whatIf, 'p_ref': '$day:$market:$symbol:$years'});
-        if (res is Map && res['allowed'] == false) {
-          if (!mounted) return;
-          setState(() {
-            _busy = false;
-            _lockedOut = true;
-            _result = null;
-          });
-          return;
-        }
-      } catch (_) {/* fail open: a metering hiccup must not break the screen */}
-      PlanService.instance.refreshUsage();
-    }
-    if (mounted && _lockedOut) setState(() => _lockedOut = false);
-    final sim = widget.simulate ?? MarketService.simulateWhatIf;
-    final result = await sim(symbol, market, amount, years);
-    if (!mounted || symbol != _symbol || years != _yearsAgo || amount != _amount) return;
-    setState(() {
-      _result = result;
-      _busy = false;
-      _growth = const [];
-    });
-    if (result == null) return;
-    // The history service reaches back five years; longer windows skip the chart.
-    if (years <= 5 && widget.simulate == null) {
-      final pts = await SupabaseService().getHistory(symbol, market, years == 1 ? '1y' : '5y').catchError((_) => <Map<String, dynamic>>[]);
-      final from = DateTime.now().subtract(Duration(days: 365 * years)).millisecondsSinceEpoch;
-      final closes = [for (final p in pts) if (p['v'] is num && (p['t'] as num? ?? 0) >= from) (p['v'] as num).toDouble()];
-      if (mounted && symbol == _symbol && years == _yearsAgo && closes.length > 1) setState(() => _growth = closes);
+  /// Free accounts get one stock a day, with any amount, plan and period. The
+  /// stock the screen opens on is an example and never counts.
+  Future<bool> _allowed() async {
+    if ('$_market:${_pick.symbol}' == _example) return true;
+    final day = DateTime.now().toIso8601String().substring(0, 10), ref = '$day:$_market:${_pick.symbol}';
+    if (widget.meter != null) return widget.meter!(ref);
+    if (PlanService.instance.limitFor(PlanFeature.whatIf) == null) return true;
+    try {
+      final res = await SupabaseService().client.rpc('use_feature', params: {'p_feature': PlanFeature.whatIf, 'p_ref': ref});
+      return !(res is Map && res['allowed'] == false);
+    } catch (_) {
+      return true; // a metering hiccup must not break the screen
     }
   }
 
-  void _pick({String? symbol, String? market, int? years}) {
+  Future<void> _load() async {
+    final id = ++_request, pick = _pick, market = _market;
+    final (benchSymbol, benchMarket, _) = _benchmark;
     setState(() {
-      if (market != null && market != _market) {
-        _market = market;
-        _symbol = _picks[market]!.first;
-      }
-      if (symbol != null) _symbol = symbol;
-      if (years != null) _yearsAgo = years;
+      _loading = true;
+      _locked = false;
+      _failure = null;
+      _series = null;
+      _bench = null;
     });
-    // User-picked stock/period re-runs the simulation (there is no separate Run button).
-    ChurnTelemetryService.instance.recordButtonTap('whatif_run_simulation_cta', extra: {'sym': _symbol});
-    _run();
+    // The history first: a stock that fails to load must not cost the free use.
+    WhatIfSeries? series;
+    WhatIfFailure? failure;
+    try {
+      series = await _service.series(pick.symbol, market, _home.code);
+    } on WhatIfFailure catch (e) {
+      failure = e;
+    }
+    if (!mounted || id != _request) return;
+    final allowed = failure != null || await _allowed();
+    if (widget.meter == null) unawaited(PlanService.instance.refreshUsage());
+    if (!mounted || id != _request) return;
+    setState(() {
+      _loading = false;
+      _locked = !allowed;
+      _failure = failure;
+      _series = allowed ? series : null;
+    });
+    if (_series == null || benchSymbol == pick.symbol) return;
+    try {
+      final bench = await _service.series(benchSymbol, benchMarket, _home.code);
+      if (mounted && id == _request) setState(() => _bench = bench);
+    } on WhatIfFailure {/* the comparison is extra; the answer stands without it */}
   }
 
-  void _showAssetSearchSheet() => showModalBottomSheet(
-        context: context,
-        isScrollControlled: true,
-        backgroundColor: Colors.transparent,
-        builder: (context) => _AssetSearchBottomSheet(market: _market, onSelected: (symbol, name) => _pick(symbol: symbol)),
-      );
+  void _choose(_Pick pick, [String? market]) {
+    if (pick.symbol == _pick.symbol && (market ?? _market) == _market && _failure == null) return;
+    setState(() {
+      _market = market ?? _market;
+      _pick = pick;
+    });
+    ChurnTelemetryService.instance.recordButtonTap('whatif_run_simulation_cta', extra: {'sym': pick.symbol});
+    _load();
+  }
+
+  Future<void> _openSearch() async {
+    final hit = await showModalBottomSheet<WhatIfHit>(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      builder: (_) => WhatIfSearchSheet(
+        market: _market,
+        marketName: switch (_market) {
+          MarketHours.crypto => 'Crypto',
+          MarketHours.commodity => 'Gold & more',
+          _ => '${_markets.firstWhere((m) => m.$1 == _market).$2} stocks',
+        },
+        service: _service,
+        note: _notes[_market],
+      ),
+    );
+    if (hit != null) _choose((symbol: hit.symbol, name: hit.name));
+  }
+
+  Future<void> _pickDate() async {
+    final today = DateUtils.dateOnly(DateTime.now());
+    final first = _series == null ? DateTime(today.year - 20, today.month, today.day) : DateUtils.dateOnly(whatIfDate(_series!.days.first));
+    final last = today.subtract(const Duration(days: 7));
+    if (!first.isBefore(last)) return;
+    final now = _date ?? DateTime(today.year - (_yearsAgo ?? 5), today.month, today.day);
+    final picked = await showDatePicker(
+      context: context,
+      firstDate: first,
+      lastDate: last,
+      initialDate: now.isBefore(first) ? first : now.isAfter(last) ? last : now,
+      helpText: _monthly ? 'First payment on' : 'Money put in on',
+    );
+    if (picked != null && mounted) {
+      setState(() {
+        _date = picked;
+        _yearsAgo = null;
+      });
+    }
+  }
+
+  DateTime _start(WhatIfSeries s) {
+    if (_date != null) return _date!;
+    if (_yearsAgo == null) return whatIfDate(s.days.first);
+    return addMonths(DateTime.now(), -12 * _yearsAgo!);
+  }
+
+  String _fmt(double v) => whatIfMoney(v, _home);
+  static String _day(int d) => DateFormat('d MMM yyyy').format(whatIfDate(d));
+
+  /// True when the app has a page to trade this on. Tickers with a hyphen and
+  /// indices have none, and in Europe only Milan does.
+  String? get _tradeMarket {
+    final s = _pick.symbol;
+    return switch (_market) {
+      MarketHours.stock => s.contains('-') || const {'NIFTY', 'BANKNIFTY', 'SENSEX'}.contains(s) ? null : _market,
+      MarketHours.usStock => s.contains('-') || !AppFlagsService.instance.usStocksEnabled ? null : _market,
+      _europe => s.endsWith('.MI') ? MarketHours.italyStock : null,
+      MarketHours.crypto => s.contains('-') ? null : _market,
+      _ => _market,
+    };
+  }
 
   @override
   Widget build(BuildContext context) {
-    final r = _result;
-    final value = (r?['current_value'] as num?)?.toDouble() ?? 0;
-    final invested = (r?['amount_invested'] as num?)?.toDouble() ?? _amount;
-    final gain = value - invested;
-    final up = gain >= 0;
-    final cagr = whatIfCagr(invested, value, _yearsAgo);
-    final picks = {..._picks[_market]!, _symbol};
+    final s = _series;
+    final r = s == null ? null : WhatIfResult.run(s, amount: _money, start: _start(s), monthly: _monthly);
+    final bench = r == null || _bench == null ? null : r.replay(_bench!);
+    final tradeMarket = _tradeMarket;
 
     return Scaffold(
       body: SafeArea(
@@ -160,407 +273,362 @@ class _WhatIfScreenState extends State<WhatIfScreen> {
               ),
             ]),
           ),
+          _chipRow([
+            for (final (key, label, picks) in _markets)
+              _chip(label, key == _market, () {
+                if (key != _market) _choose(picks.first, key);
+              }),
+          ], padding: AppSpacing.lg),
           Expanded(
-            child: ListView(padding: const EdgeInsets.fromLTRB(AppSpacing.lg, 4, AppSpacing.lg, AppSpacing.lg), children: [
-              Text('See what a past investment would be worth today.', style: AppFonts.sans(size: 13, color: AppColors.ink3)),
-              const SizedBox(height: 14),
-              Row(children: [
-                for (final (m, label) in const [('stock', 'Stocks'), ('crypto', 'Crypto')]) ...[
-                  if (m == 'crypto') const SizedBox(width: 6),
-                  Expanded(child: _chip(label, _market == m, () => _pick(market: m), mono: false)),
+            child: ListView(
+              padding: const EdgeInsets.fromLTRB(AppSpacing.lg, 12, AppSpacing.lg, AppSpacing.lg),
+              children: [
+                _inputs(),
+                const SizedBox(height: 12),
+                if (_locked)
+                  const LockedFeatureCard(
+                    title: 'Today\'s free stock is used',
+                    message: 'Free accounts can look up one stock a day, with any amount and period. Pro has no limit.',
+                    source: 'whatif_daily',
+                  )
+                else if (s == null || r == null)
+                  _placeholder(s)
+                else ...[
+                  _answer(s, r, bench),
+                  const SizedBox(height: 12),
+                  _comparison(r, bench),
+                  const SizedBox(height: 12),
+                  _ride(s, r),
+                  ..._caveats(s, r),
                 ],
-              ]),
-              const SizedBox(height: 14),
-              _label('Symbol'),
-              Wrap(spacing: 6, runSpacing: 6, children: [
-                for (final s in picks) _chip(s, s == _symbol, () => _pick(symbol: s)),
-                _chip('More…', false, _showAssetSearchSheet, mono: false),
-              ]),
-              const SizedBox(height: 14),
-              _label('Investment amount (${Money.symbol})'),
-              TextField(
-                controller: _amountController,
-                keyboardType: TextInputType.number,
-                inputFormatters: [FilteringTextInputFormatter.allow(RegExp(r'[0-9,]'))],
-                style: AppFonts.mono(size: 16, weight: FontWeight.w500, color: AppColors.ink),
-                onChanged: (_) {
-                  _debounce?.cancel();
-                  _debounce = Timer(const Duration(milliseconds: 500), _run);
-                },
-              ),
-              const SizedBox(height: 14),
-              _label('Years ago'),
-              Row(children: [
-                for (final y in _years) ...[
-                  if (y != 1) const SizedBox(width: 6),
-                  Expanded(child: _chip('${y}Y', y == _yearsAgo, () => _pick(years: y))),
-                ],
-              ]),
-              const SizedBox(height: 14),
-              const UsageChip(feature: PlanFeature.whatIf, noun: 'simulations', period: 'today'),
-              const SizedBox(height: 10),
-              if (_lockedOut)
-                const LockedFeatureCard(
-                  title: 'Today\'s free simulation is used',
-                  message: 'Free accounts get one What-If a day (changing the amount is free). Pro runs as many as you like.',
-                  source: 'whatif_daily',
-                )
-              else
-                _resultCard(r, value, invested, gain, up, cagr),
-              if (r != null) ...[
-                const SizedBox(height: 14),
-                Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-                  decoration: _card,
-                  child: Row(children: [
-                    Text('vs. fixed deposit at 7%:', style: AppFonts.sans(size: 13, color: AppColors.ink3)),
-                    const Spacer(),
-                    Text(Money.wallet(fixedDepositValue(invested, _yearsAgo), decimals: 0), style: AppFonts.mono(size: 13, color: AppColors.ink)),
-                  ]),
+                const SizedBox(height: 12),
+                const UsageChip(feature: PlanFeature.whatIf, noun: 'What-If stocks', period: 'today'),
+                const SizedBox(height: 10),
+                Text(
+                  'Worked out from daily closing prices, without fees or tax. Past returns don\'t guarantee future returns.',
+                  style: AppFonts.sans(size: 11, color: AppColors.ink4),
                 ),
+                if (tradeMarket != null) ...[
+                  const SizedBox(height: 14),
+                  ElevatedButton(
+                    onPressed: () => Navigator.of(context)
+                        .push(MaterialPageRoute(builder: (_) => StockDetailScreen(symbol: _pick.symbol, market: tradeMarket, name: _pick.name))),
+                    child: Text('Practise trading ${_pick.name}', maxLines: 1, overflow: TextOverflow.ellipsis),
+                  ),
+                ],
               ],
-              const SizedBox(height: 14),
-              Text(
-                'Illustrative figures based on historical prices${_market == 'crypto' ? ' (the coin\'s INR pair)' : ''}. Past returns don\'t guarantee future returns.',
-                style: AppFonts.sans(size: 11, color: AppColors.ink4),
-              ),
-              const SizedBox(height: 14),
-              ElevatedButton(
-                onPressed: () => Navigator.of(context)
-                    .push(MaterialPageRoute(builder: (_) => StockDetailScreen(symbol: _symbol, market: _market, name: _symbol))),
-                child: Text('Practise trading $_symbol'),
-              ),
-            ]),
+            ),
           ),
         ]),
       ),
     );
   }
 
-  BoxDecoration get _card => BoxDecoration(
-        color: AppColors.pureWhite,
-        borderRadius: BorderRadius.circular(AppRadius.md),
-        border: Border.all(color: AppColors.birch),
+  // ── What to simulate ───────────────────────────────────────────────────────
+
+  Widget _inputs() => Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Material(
+          color: AppColors.pureWhite,
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(AppRadius.lg), side: BorderSide(color: AppColors.birch)),
+          child: InkWell(
+            borderRadius: BorderRadius.circular(AppRadius.lg),
+            onTap: _openSearch,
+            child: Padding(
+              padding: const EdgeInsets.all(10),
+              child: Row(children: [
+                WhatIfBadge(symbol: _pick.symbol),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                    Text(_pick.name, maxLines: 1, overflow: TextOverflow.ellipsis, style: AppText.bodyBold),
+                    Text(whatIfTicker(_pick.symbol), style: AppFonts.mono(size: 12, color: AppColors.ink4)),
+                  ]),
+                ),
+                Icon(Icons.search_rounded, size: 18, color: AppColors.goldMid),
+                const SizedBox(width: 4),
+                Text('Search', style: AppFonts.sans(size: 13, weight: FontWeight.w600, color: AppColors.goldMid)),
+                const SizedBox(width: 4),
+              ]),
+            ),
+          ),
+        ),
+        const SizedBox(height: 8),
+        _chipRow([for (final p in _picks) _chip(p.name, p.symbol == _pick.symbol, () => _choose(p))]),
+        const SizedBox(height: 14),
+        Row(children: [
+          Expanded(child: _chip('One time', !_monthly, () => setState(() => _monthly = false))),
+          const SizedBox(width: 6),
+          Expanded(child: _chip('Every month', _monthly, () => setState(() => _monthly = true))),
+        ]),
+        const SizedBox(height: 12),
+        TextField(
+          controller: _amount,
+          keyboardType: TextInputType.number,
+          inputFormatters: [FilteringTextInputFormatter.allow(RegExp(r'[0-9,]')), LengthLimitingTextInputFormatter(12)],
+          style: AppFonts.mono(size: 16, weight: FontWeight.w500, color: AppColors.ink),
+          decoration: InputDecoration(
+            labelText: _monthly ? 'Amount each month' : 'Amount',
+            prefixText: '${_home.symbol.trim()} ',
+            prefixStyle: AppFonts.mono(size: 16, color: AppColors.ink3),
+          ),
+          onChanged: (_) => setState(() {}),
+        ),
+        const SizedBox(height: 8),
+        Row(children: [
+          for (final (i, v) in (_south ? const [1000.0, 10000.0, 100000.0, 500000.0] : const [100.0, 1000.0, 5000.0, 10000.0]).indexed) ...[
+            if (i > 0) const SizedBox(width: 6),
+            Expanded(
+              child: _chip(whatIfMoney(v, _home, compact: true), _money == v, () => setState(() => _amount.text = v.round().toString()), mono: true),
+            ),
+          ],
+        ]),
+        const SizedBox(height: 14),
+        Row(children: [
+          for (final y in _years) ...[
+            Expanded(child: _chip('${y}Y', _yearsAgo == y, () => _setYears(y), mono: true)),
+            const SizedBox(width: 6),
+          ],
+          Expanded(child: _chip('Max', _yearsAgo == null && _date == null, () => _setYears(null), mono: true)),
+          const SizedBox(width: 6),
+          Expanded(
+            flex: _date == null ? 1 : 2,
+            child: _chip(_date == null ? 'Date' : DateFormat('d MMM yy').format(_date!), _date != null, _pickDate),
+          ),
+        ]),
+      ]);
+
+  void _setYears(int? years) => setState(() {
+        _yearsAgo = years;
+        _date = null;
+      });
+
+  /// Chips that scroll sideways when they don't fit.
+  Widget _chipRow(List<Widget> chips, {double padding = 0}) => SingleChildScrollView(
+        scrollDirection: Axis.horizontal,
+        padding: EdgeInsets.symmetric(horizontal: padding),
+        child: Row(spacing: 6, children: chips),
       );
 
-  Widget _label(String text) =>
-      Padding(padding: const EdgeInsets.only(bottom: 6), child: Text(text, style: AppFonts.sans(size: 12, weight: FontWeight.w500, color: AppColors.ink3)));
-
-  Widget _chip(String label, bool on, VoidCallback onTap, {bool mono = true}) {
-    final style = mono
-        ? AppFonts.mono(size: 13, weight: FontWeight.w600, color: on ? AppColors.goldMid : AppColors.ink3)
-        : AppFonts.sans(size: 13, weight: FontWeight.w600, color: on ? AppColors.goldMid : AppColors.ink3);
-    return Material(
-      color: on ? AppColors.goldPale : Colors.transparent,
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(AppRadius.sm), side: BorderSide(color: on ? AppColors.goldMid : AppColors.birch)),
-      child: InkWell(
-        borderRadius: BorderRadius.circular(AppRadius.sm),
-        onTap: onTap,
-        child: Container(
-          height: 36,
-          padding: const EdgeInsets.symmetric(horizontal: 10),
-          alignment: Alignment.center,
-          child: Text(label, style: style),
+  Widget _chip(String label, bool on, VoidCallback onTap, {bool mono = false}) {
+    final color = on ? AppColors.goldMid : AppColors.ink3;
+    return Semantics(
+      selected: on,
+      button: true,
+      child: Material(
+        color: on ? AppColors.goldPale : Colors.transparent,
+        shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(AppRadius.sm), side: BorderSide(color: on ? AppColors.goldMid : AppColors.birch)),
+        child: InkWell(
+          borderRadius: BorderRadius.circular(AppRadius.sm),
+          onTap: onTap,
+          child: Container(
+            constraints: const BoxConstraints(minHeight: 34),
+            padding: const EdgeInsets.symmetric(horizontal: 6),
+            alignment: Alignment.center,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 4),
+              child: FittedBox(
+                fit: BoxFit.scaleDown,
+                child: Text(label,
+                    maxLines: 1,
+                    style: mono
+                        ? AppFonts.mono(size: 13, weight: FontWeight.w600, color: color)
+                        : AppFonts.sans(size: 13, weight: FontWeight.w600, color: color)),
+              ),
+            ),
+          ),
         ),
       ),
     );
   }
 
-  Widget _resultCard(Map<String, dynamic>? r, double value, double invested, double gain, bool up, double cagr) {
-    if (r == null) {
-      return Container(
-        height: 160,
-        alignment: Alignment.center,
-        decoration: _card,
-        child: _busy
-            ? const CircularProgressIndicator()
-            : Text(_amount <= 0 ? 'Enter an amount to see the result.' : 'No price history for $_symbol. Try another symbol.',
-                textAlign: TextAlign.center, style: AppText.body),
-      );
-    }
-    final tone = up ? AppColors.bull : AppColors.bear;
+  // ── The answer ─────────────────────────────────────────────────────────────
+
+  Widget _placeholder(WhatIfSeries? s) {
+    final failure = _failure;
+    final text = failure?.message ??
+        (_money <= 0 ? 'Enter an amount to see the result.' : 'Not enough price history for that period. Pick an earlier date.');
     return Container(
-      padding: const EdgeInsets.all(18),
-      decoration: _card,
-      child: Column(children: [
-        Text.rich(
-          TextSpan(style: AppFonts.sans(size: 13, color: AppColors.ink3), children: [
-            TextSpan(text: '${Money.wallet(invested, decimals: 0)} in '),
-            TextSpan(text: _symbol, style: TextStyle(fontWeight: FontWeight.w700, color: AppColors.ink)),
-            TextSpan(text: ' $_yearsAgo year${_yearsAgo == 1 ? '' : 's'} ago is now'),
-          ]),
-          textAlign: TextAlign.center,
-        ),
-        const SizedBox(height: 6),
+      constraints: const BoxConstraints(minHeight: 200),
+      alignment: Alignment.center,
+      padding: const EdgeInsets.all(AppSpacing.lg),
+      decoration: AppCard.primary,
+      child: _loading
+          ? const CircularProgressIndicator()
+          : Column(mainAxisSize: MainAxisSize.min, children: [
+              if (failure != null) ...[
+                Icon(failure.canRetry ? Icons.cloud_off_rounded : Icons.search_off_rounded, size: 28, color: AppColors.ink4),
+                const SizedBox(height: 10),
+              ],
+              Text(text, textAlign: TextAlign.center, style: AppText.body),
+              if (failure != null) ...[
+                const SizedBox(height: 6),
+                TextButton(
+                  onPressed: failure.canRetry ? _load : _openSearch,
+                  child: Text(failure.canRetry ? 'Try again' : 'Pick another'),
+                ),
+              ],
+            ]),
+    );
+  }
+
+  Widget _answer(WhatIfSeries s, WhatIfResult r, List<double>? bench) {
+    final up = r.gain >= 0, tone = up ? AppColors.bull : AppColors.bear;
+    final strong = TextStyle(fontWeight: FontWeight.w700, color: AppColors.ink);
+    return Container(
+      padding: const EdgeInsets.all(16),
+      decoration: AppCard.primary,
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Expanded(
+            child: Text.rich(TextSpan(style: AppFonts.sans(size: 14, color: AppColors.ink3, height: 1.4), children: [
+              TextSpan(text: _fmt(_money), style: strong),
+              TextSpan(text: _monthly ? ' a month in ' : ' in '),
+              TextSpan(text: _pick.name, style: strong),
+              TextSpan(text: '${_monthly ? ' since ' : ' on '}${_day(r.firstDay)} is now'),
+            ])),
+          ),
+          IconButton(
+            tooltip: 'Copy result',
+            visualDensity: VisualDensity.compact,
+            icon: Icon(Icons.copy_rounded, size: 18, color: AppColors.ink4),
+            onPressed: () => _copy(r),
+          ),
+        ]),
         FittedBox(
           fit: BoxFit.scaleDown,
-          child: Text(Money.wallet(value, decimals: 0), style: AppFonts.mono(size: 38, weight: FontWeight.w600, color: tone)),
+          alignment: Alignment.centerLeft,
+          child: Text(_fmt(r.value), key: const Key('whatif_value'), style: AppFonts.mono(size: 38, weight: FontWeight.w600, color: tone)),
         ),
-        const SizedBox(height: 6),
-        Text.rich(TextSpan(style: AppFonts.mono(size: 13), children: [
+        const SizedBox(height: 4),
+        Text.rich(TextSpan(style: AppFonts.mono(size: 13, color: AppColors.ink4), children: [
           TextSpan(
-            text: '${up ? '+' : '−'}${Money.wallet(gain.abs(), decimals: 0)} (${up ? '+' : '−'}${invested > 0 ? (gain.abs() / invested * 100).round() : 0}%)',
-            style: TextStyle(color: tone),
+            text: '${up ? '+' : ''}${_fmt(r.gain)} (${whatIfPct(r.gainPct)})',
+            style: TextStyle(color: tone, fontWeight: FontWeight.w600),
           ),
-          TextSpan(text: ' · CAGR ${cagr.toStringAsFixed(1)}%', style: TextStyle(color: AppColors.ink4)),
+          if (r.yearlyPct != null) TextSpan(text: '  ${whatIfPct(r.yearlyPct!)} a year'),
         ])),
-        if (_growth.length > 1) ...[
-          const SizedBox(height: 12),
-          Semantics(
-            label: 'Growth of the investment over $_yearsAgo years',
-            child: SizedBox(height: 90, child: CustomPaint(size: Size.infinite, painter: _GrowthPainter(_growth, tone))),
-          ),
-          Row(children: [
-            Text('${DateTime.now().year - _yearsAgo}', style: AppFonts.mono(size: 11, color: AppColors.ink4)),
-            const Spacer(),
-            Text('${DateTime.now().year}', style: AppFonts.mono(size: 11, color: AppColors.ink4)),
-          ]),
-        ],
+        const SizedBox(height: 4),
+        Text(
+          _monthly
+              ? '${r.payments.length} payments, ${_fmt(r.invested)} put in'
+              : 'Price then ${whatIfPrice(r.buyPrice, s.currency)}, now ${whatIfPrice(r.lastPrice, s.currency)}',
+          style: AppFonts.sans(size: 12, color: AppColors.ink4),
+        ),
+        const SizedBox(height: 16),
+        WhatIfChart(
+          days: r.days,
+          lines: [
+            (name: whatIfTicker(_pick.symbol), color: tone, values: r.values, dashed: false),
+            if (bench != null) (name: _benchmark.$3, color: AppColors.violet, values: bench, dashed: false),
+            (name: 'Put in', color: AppColors.ink4, values: r.paid, dashed: true),
+          ],
+          format: (v) => whatIfMoney(v, _home, compact: true),
+          semanticsLabel: 'Value of the investment from ${_day(r.firstDay)} to ${_day(r.days.last)}, now ${_fmt(r.value)}',
+        ),
       ]),
     );
   }
-}
 
-/// Line with a soft fill, scaled to the series.
-class _GrowthPainter extends CustomPainter {
-  _GrowthPainter(this.values, this.color);
-  final List<double> values;
-  final Color color;
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    final lo = values.reduce((a, b) => a < b ? a : b), hi = values.reduce((a, b) => a > b ? a : b);
-    final span = hi == lo ? 1.0 : hi - lo;
-    Offset at(int i) => Offset(size.width * i / (values.length - 1), 4 + (size.height - 8) * (1 - (values[i] - lo) / span));
-    final line = Path()..moveTo(at(0).dx, at(0).dy);
-    for (var i = 1; i < values.length; i++) {
-      line.lineTo(at(i).dx, at(i).dy);
-    }
-    final fill = Path.from(line)
-      ..lineTo(size.width, size.height)
-      ..lineTo(0, size.height)
-      ..close();
-    canvas.drawPath(fill, Paint()..color = color.withValues(alpha: 0.14));
-    canvas.drawPath(line, Paint()
-      ..color = color
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = 2);
+  void _copy(WhatIfResult r) {
+    final what = '${_fmt(_money)}${_monthly ? ' a month' : ''} in ${_pick.name} ${_monthly ? 'since' : 'on'} ${_day(r.firstDay)}';
+    Clipboard.setData(ClipboardData(
+      text: 'What if? $what would be ${_fmt(r.value)} today (${whatIfPct(r.gainPct)}). Tried on Trading Titans: https://thetradingtitans.com',
+    ));
+    ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Result copied')));
   }
 
-  @override
-  bool shouldRepaint(_GrowthPainter old) => old.values != values || old.color != color;
-}
-
-class _AssetSearchBottomSheet extends StatefulWidget {
-  final String market;
-  final void Function(String symbol, String name) onSelected;
-
-  const _AssetSearchBottomSheet({
-    required this.market,
-    required this.onSelected,
-  });
-
-  @override
-  State<_AssetSearchBottomSheet> createState() => _AssetSearchBottomSheetState();
-}
-
-class _AssetSearchBottomSheetState extends State<_AssetSearchBottomSheet> {
-  final TextEditingController _searchController = TextEditingController();
-  List<Map<String, dynamic>> _results = [];
-  bool _loading = false;
-  Timer? _debounce;
-
-  final List<Map<String, String>> _popularStocks = [
-    {'symbol': 'RELIANCE', 'name': 'Reliance Industries'},
-    {'symbol': 'TCS', 'name': 'Tata Consultancy Services'},
-    {'symbol': 'HDFCBANK', 'name': 'HDFC Bank'},
-    {'symbol': 'INFY', 'name': 'Infosys'},
-    {'symbol': 'ICICIBANK', 'name': 'ICICI Bank'},
-    {'symbol': 'TMCV', 'name': 'Tata Motors (Commercial)'},
-    {'symbol': 'TMPV', 'name': 'Tata Motors (Passenger)'},
-    {'symbol': 'ADANIENT', 'name': 'Adani Enterprises'},
-    {'symbol': 'ZOMATO', 'name': 'Zomato'},
-  ];
-
-  final List<Map<String, String>> _popularCrypto = [
-    {'symbol': 'BTC', 'name': 'Bitcoin'},
-    {'symbol': 'ETH', 'name': 'Ethereum'},
-    {'symbol': 'SOL', 'name': 'Solana'},
-    {'symbol': 'BNB', 'name': 'BNB'},
-    {'symbol': 'XRP', 'name': 'Ripple'},
-    {'symbol': 'ADA', 'name': 'Cardano'},
-    {'symbol': 'DOGE', 'name': 'Dogecoin'},
-    {'symbol': 'POL', 'name': 'Polygon'},
-  ];
-
-  @override
-  void dispose() {
-    _searchController.dispose();
-    _debounce?.cancel();
-    super.dispose();
-  }
-
-  void _onSearchChanged(String val) {
-    _debounce?.cancel();
-    setState(() {
-      _loading = val.trim().isNotEmpty;
-    });
-    if (val.trim().isEmpty) {
-      setState(() => _results = []);
-      return;
-    }
-    _debounce = Timer(const Duration(milliseconds: 350), () => _search(val.trim()));
-  }
-
-  Future<void> _search(String query) async {
-    setState(() => _loading = true);
-    try {
-      final results = await MarketService.search(query, widget.market);
-      if (!mounted) return;
-      setState(() {
-        _results = results;
-        _loading = false;
-      });
-    } catch (_) {
-      if (!mounted) return;
-      setState(() {
-        _results = [];
-        _loading = false;
-      });
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('Search failed. Check your connection and try again.'),
+  Widget _comparison(WhatIfResult r, List<double>? bench) {
+    final rows = <(String, double, Color)>[
+      (_pick.name, r.value, r.gain >= 0 ? AppColors.bull : AppColors.bear),
+      if (bench != null) (_benchmark.$3, bench.last, AppColors.violet),
+      if (_home == Currency.inr) ('Fixed deposit at 7%', r.fixedDeposit(), AppColors.titanGold),
+      ('Kept as cash', r.invested, AppColors.ink4),
+    ]..sort((a, b) => b.$2.compareTo(a.$2));
+    final most = rows.map((e) => e.$2).reduce(math.max);
+    return _section('The same money elsewhere', [
+      for (final (name, value, color) in rows)
+        Padding(
+          padding: const EdgeInsets.only(top: 10),
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            _pair(name, _fmt(value), bold: name == _pick.name),
+            const SizedBox(height: 5),
+            ClipRRect(
+              borderRadius: BorderRadius.circular(3),
+              child: LinearProgressIndicator(value: most <= 0 ? 0 : value / most, minHeight: 6, color: color, backgroundColor: AppColors.cream),
+            ),
+          ]),
         ),
+    ]);
+  }
+
+  Widget _ride(WhatIfSeries s, WhatIfResult r) {
+    final best = r.bestIndex, withDividends = r.valueWithDividends, currency = r.currencyPct;
+    return _section('How the ride went', [
+      _fact('Highest it reached', _fmt(r.values[best]), 'On ${_day(r.days[best])}'),
+      if (r.fallPct >= 0.1)
+        _fact('Deepest fall in price', whatIfPct(-r.fallPct), 'From ${_day(r.fallFrom)} to ${_day(r.fallTo)}', tone: AppColors.bear),
+      if (withDividends != null && withDividends > r.value * 1.001)
+        _fact('With dividends reinvested', _fmt(withDividends), '${_fmt(withDividends - r.value)} more than the price alone'),
+      if (currency != null && !_monthly) ...[
+        _fact('Price in ${s.currency}', whatIfPct(r.stockPct), 'What the stock itself did'),
+        _fact('${s.currency} against ${_home.code}', whatIfPct(currency), currency >= 0 ? 'The exchange rate added to the result' : 'The exchange rate took from the result'),
+      ],
+    ]);
+  }
+
+  List<Widget> _caveats(WhatIfSeries s, WhatIfResult r) {
+    final drops = [for (final d in s.drops) if (d.day > r.firstDay) d];
+    return [
+      if (r.startedLate)
+        _note(s.fromStart
+            ? '${_pick.name} has prices only since ${_day(r.firstDay)}, so the money goes in then.'
+            : 'Our price history for ${_pick.name} starts on ${_day(r.firstDay)}, so the money goes in then.'),
+      for (final d in drops)
+        _note('The price fell ${d.pct.round()}% in one day on ${_day(d.day)}. When a company splits in two, holders also get '
+            'shares in the new company, and this result does not count those.'),
+      if (s.thin) _note('${_pick.name} goes many days without a trade, so these prices may not be ones you could have got.'),
+      if (_market == MarketHours.commodity) _note('Follows the futures price. Holding futures for years also has costs that are not counted here.'),
+    ];
+  }
+
+  // ── Small parts ────────────────────────────────────────────────────────────
+
+  Widget _section(String title, List<Widget> children) => Container(
+        width: double.infinity,
+        padding: const EdgeInsets.fromLTRB(16, 14, 16, 16),
+        decoration: AppCard.primary,
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [Text(title, style: AppText.bodyBold), ...children]),
       );
-    }
-  }
 
-  @override
-  Widget build(BuildContext context) {
-    final popularList = widget.market == 'stock' ? _popularStocks : _popularCrypto;
-    final displayList = _searchController.text.trim().isEmpty ? popularList : _results;
+  Widget _pair(String name, String value, {bool bold = false, Color? tone}) => Row(children: [
+        Expanded(
+          child: Text(name,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: AppFonts.sans(size: 13, weight: bold ? FontWeight.w700 : FontWeight.w500, color: bold ? AppColors.ink : AppColors.ink2)),
+        ),
+        const SizedBox(width: 10),
+        Text(value, style: AppFonts.mono(size: 13, weight: FontWeight.w600, color: tone ?? AppColors.ink)),
+      ]);
 
-    return Container(
-      height: MediaQuery.of(context).size.height * 0.75,
-      decoration:       BoxDecoration(
-        color: AppColors.pureWhite,
-        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
-      ),
-      padding: const EdgeInsets.only(top: 8),
-      child: Column(
-        children: [
-          const SizedBox(height: 8),
-          Container(
-            width: 40,
-            height: 4,
-            decoration: BoxDecoration(
-              color: AppColors.birch,
-              borderRadius: BorderRadius.circular(2),
-            ),
-          ),
-          const SizedBox(height: 16),
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: AppSpacing.lg),
-            child: Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-              children: [
-                Text(
-                  'Select ${widget.market == 'stock' ? 'Stock' : 'Crypto'}',
-                  style: GoogleFonts.ibmPlexSans(fontSize: 18, fontWeight: FontWeight.bold, color: AppColors.ink),
-                ),
-                IconButton(
-                  icon:       Icon(Icons.close, color: AppColors.ink3),
-                  onPressed: () => Navigator.pop(context),
-                ),
-              ],
-            ),
-          ),
-          const SizedBox(height: 8),
-          Container(
-            margin: const EdgeInsets.symmetric(horizontal: AppSpacing.lg),
-            padding: const EdgeInsets.symmetric(horizontal: AppSpacing.md),
-            decoration: BoxDecoration(
-              color: AppColors.cream,
-              borderRadius: BorderRadius.circular(10),
-              border: Border.all(color: AppColors.birch),
-            ),
-            child: Row(
-              children: [
-                      Icon(Icons.search, size: 18, color: AppColors.ink4),
-                const SizedBox(width: AppSpacing.sm),
-                Expanded(
-                  child: TextField(
-                    controller: _searchController,
-                    onChanged: _onSearchChanged,
-                    decoration: InputDecoration(
-                      hintText: widget.market == 'stock' ? 'Search NSE stocks...' : 'Search crypto...',
-                      hintStyle: GoogleFonts.ibmPlexSans(color: AppColors.ink5),
-                      border: InputBorder.none,
-                    ),
-                    style: GoogleFonts.ibmPlexSans(fontSize: 15, color: AppColors.ink),
-                  ),
-                ),
-              ],
-            ),
-          ),
-          const SizedBox(height: 16),
-          Expanded(
-            child: _loading
-                ? const Center(child: CircularProgressIndicator())
-                : (_searchController.text.trim().isNotEmpty && displayList.isEmpty)
-                    ? EmptyState(
-                        icon: Icons.search_off_rounded,
-                        title: 'No results',
-                        message: 'No matches for "${_searchController.text.trim()}". Try a different name or symbol.',
-                        actionLabel: 'Clear search',
-                        onAction: () => setState(() {
-                          _searchController.clear();
-                          _results = [];
-                        }),
-                      )
-                    : ListView.builder(
-                    padding: const EdgeInsets.symmetric(horizontal: AppSpacing.lg),
-                    itemCount: displayList.length,
-                    itemBuilder: (context, index) {
-                      final item = displayList[index];
-                      final symbol = item['symbol'] as String? ?? '';
-                      final name = item['name'] as String? ?? '';
-                      return ListTile(
-                        contentPadding: const EdgeInsets.symmetric(vertical: 4),
-                        leading: Container(
-                          width: 40,
-                          height: 40,
-                          decoration: BoxDecoration(
-                            color: AppColors.goldPale,
-                            shape: BoxShape.circle,
-                            border: Border.all(color: AppColors.goldBorder),
-                          ),
-                          alignment: Alignment.center,
-                          child: Text(
-                            symbol.length >= 2 ? symbol.substring(0, 2) : symbol,
-                            style: GoogleFonts.ibmPlexSans(fontSize: 12, fontWeight: FontWeight.bold, color: AppColors.goldDeep),
-                          ),
-                        ),
-                        title: Text(
-                          symbol,
-                          style: GoogleFonts.ibmPlexSans(fontWeight: FontWeight.bold, color: AppColors.ink),
-                        ),
-                        subtitle: Text(
-                          name,
-                          style: GoogleFonts.ibmPlexSans(fontSize: 12, color: AppColors.ink4),
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                        ),
-                        onTap: () {
-                          widget.onSelected(symbol, name);
-                          Navigator.pop(context);
-                        },
-                      );
-                    },
-                  ),
-          ),
-        ],
-      ),
-    );
-  }
+  Widget _fact(String name, String value, String detail, {Color? tone}) => Padding(
+        padding: const EdgeInsets.only(top: 12),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          _pair(name, value, tone: tone),
+          const SizedBox(height: 2),
+          Text(detail, style: AppFonts.sans(size: 12, color: AppColors.ink4)),
+        ]),
+      );
+
+  Widget _note(String text) => Container(
+        margin: const EdgeInsets.only(top: 12),
+        padding: const EdgeInsets.all(12),
+        decoration: BoxDecoration(color: AppColors.titanGoldSoft, borderRadius: BorderRadius.circular(AppRadius.md)),
+        child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Icon(Icons.info_outline_rounded, size: 16, color: AppColors.titanGold),
+          const SizedBox(width: 8),
+          Expanded(child: Text(text, style: AppFonts.sans(size: 12, color: AppColors.ink2, height: 1.4))),
+        ]),
+      );
 }
