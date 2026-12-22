@@ -6,6 +6,7 @@ grant usage on schema auth to anon, authenticated, service_role;
 grant usage on schema public to anon, authenticated, service_role;
 create table public.profiles (id uuid primary key, email text, name text, is_admin boolean default false, created_at timestamptz default now(), total_xp integer default 0);
 create table public.quotes_cache (symbol text, market text, price numeric, updated_at timestamptz default now(), primary key(symbol, market));
+create table public.instruments (symbol text, name text, market text, instrument_type text, tradeable boolean);
 create table public.market_holidays (market text, holiday_date date, name text);
 create table public.market_special_sessions (id bigserial, market text, name text, opens_at timestamptz, closes_at timestamptz);
 create table public.notifications (id uuid primary key default gen_random_uuid(), user_id uuid, title text, body text, is_read boolean, action_type text, action_data jsonb, created_at timestamptz default now());

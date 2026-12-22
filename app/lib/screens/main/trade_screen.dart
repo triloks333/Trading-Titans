@@ -18,6 +18,7 @@ import '../../services/theme_service.dart';
 import '../../widgets/auth_kit.dart';
 import '../../widgets/empty_state.dart';
 import '../../widgets/market_nav_bar.dart';
+import '../../widgets/market_row.dart';
 import '../../widgets/stock_action_sheet.dart';
 import 'muhurat_screen.dart';
 import 'option_chain_screen.dart';
@@ -610,32 +611,8 @@ class _TradeScreenState extends State<TradeScreen> {
         () => _market == 'fo' ? _openChain(display, _quote(symbol)?.price ?? 0) : _openSheet(symbol, name));
   }
 
-  Widget _row(String symbol, String name, Quote? q, VoidCallback onTap) => InkWell(
-        onTap: onTap,
-        child: Container(
-          padding: const EdgeInsets.symmetric(horizontal: AppSpacing.lg, vertical: 12),
-          decoration: BoxDecoration(border: Border(bottom: BorderSide(color: AppColors.birch))),
-          child: Row(children: [
-            Container(
-              width: 36,
-              height: 36,
-              alignment: Alignment.center,
-              decoration: BoxDecoration(color: AppColors.cream, borderRadius: BorderRadius.circular(AppRadius.sm)),
-              child: Text(symbol.length >= 2 ? symbol.substring(0, 2) : symbol,
-                  style: AppFonts.mono(size: 12, weight: FontWeight.w600, color: AppColors.ink3)),
-            ),
-            const SizedBox(width: 12),
-            Expanded(
-              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                Text(symbol, maxLines: 1, overflow: TextOverflow.ellipsis, style: AppText.bodyBold),
-                Text(name, maxLines: 1, overflow: TextOverflow.ellipsis, style: AppFonts.sans(size: 12, color: AppColors.ink4)),
-              ]),
-            ),
-            const SizedBox(width: 8),
-            _LivePrice(quote: q, market: _orderMarket, isStale: _pricesAreStale),
-          ]),
-        ),
-      );
+  Widget _row(String symbol, String name, Quote? q, VoidCallback onTap) =>
+      MarketRow(symbol: symbol, name: name, quote: q, market: _orderMarket, isStale: _pricesAreStale, onTap: onTap);
 
   Widget _chainCard() => Padding(
         padding: const EdgeInsets.all(AppSpacing.lg),
@@ -835,73 +812,6 @@ class _TradeScreenState extends State<TradeScreen> {
           },
         );
       },
-    );
-  }
-}
-
-
-/// Renders one row's price. Stateless: the screen owns fetching, so there is no
-/// per-row timer to leak and every row on screen shows the same tick.
-class _LivePrice extends StatelessWidget {
-  final Quote? quote;
-  final String market;
-
-  /// True when the last few polls failed. Dims the figure and shows a dot, so a
-  /// wedged feed is distinguishable from a price that is genuinely flat.
-  final bool isStale;
-
-  const _LivePrice({
-    required this.quote,
-    required this.market,
-    required this.isStale,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    final q = quote;
-    if (q == null) {
-      return const SizedBox(
-        width: 16,
-        height: 16,
-        child: CircularProgressIndicator(strokeWidth: 2),
-      );
-    }
-    final isPositive = q.change >= 0;
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.end,
-      mainAxisAlignment: MainAxisAlignment.center,
-      children: [
-        Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            if (isStale) ...[
-              Tooltip(
-                message: 'Price is not updating — check your connection',
-                child: Icon(Icons.cloud_off_rounded,
-                    size: 11, color: AppColors.ink5),
-              ),
-              const SizedBox(width: 4),
-            ],
-            Text(
-              Money.instrument(q.price, market: market),
-              style: GoogleFonts.ibmPlexMono(fontFeatures: const [FontFeature.tabularFigures()], 
-                fontSize: 14,
-                fontWeight: FontWeight.w600,
-                color: isStale ? AppColors.ink4 : AppColors.ink,
-              ),
-            ),
-          ],
-        ),
-        const SizedBox(height: 2),
-        Text(
-          '${isPositive ? '▲ +' : '▼ −'}${q.changePct.abs().toStringAsFixed(2)}%',
-          style: GoogleFonts.ibmPlexMono(fontFeatures: const [FontFeature.tabularFigures()], 
-            fontSize: 12,
-            fontWeight: FontWeight.w600,
-            color: isPositive ? AppColors.bull : AppColors.bear,
-          ),
-        ),
-      ],
     );
   }
 }

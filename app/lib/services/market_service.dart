@@ -492,26 +492,10 @@ class MarketService {
           if (nowUtc.difference(updatedAt.toUtc()) > _serverCacheMaxAge) {
             continue; // stale -> live fallback
           }
-          final price = (m['price'] as num?)?.toDouble() ?? 0.0;
-          if (price <= 0) continue;
+          final q = _quoteFromCacheRow(m, p.symbol, market);
+          if (q == null) continue;
           final reqKey = '${p.symbol}\x1F${p.market}';
-          final isUsdMarket = market == MarketHours.usStock || market == MarketHours.commodity;
-          result[reqKey] = Quote(
-            symbol: p.symbol,
-            yfSymbol: p.symbol,
-            name: m['name'] as String? ?? p.symbol,
-            price: price,
-            previousClose: (m['previous_close'] as num?)?.toDouble() ?? price,
-            change: (m['change'] as num?)?.toDouble() ?? 0.0,
-            changePct: (m['change_pct'] as num?)?.toDouble() ?? 0.0,
-            currency: isUsdMarket ? 'USD' : 'INR',
-            market: market,
-            source: 'cache',
-            dayLow: (m['day_low'] as num?)?.toDouble(),
-            dayHigh: (m['day_high'] as num?)?.toDouble(),
-            open: (m['open'] as num?)?.toDouble(),
-            fxRate: isUsdMarket ? CurrencyService.instance.usdInr : null,
-          );
+          result[reqKey] = q;
           resolved.add(reqKey);
         }
       } catch (_) {
@@ -603,6 +587,89 @@ class MarketService {
     return result;
   }
 
+  /// A `quotes_cache` row as a [Quote] labelled [symbol], or null without a price.
+  static Quote? _quoteFromCacheRow(Map<String, dynamic> m, String symbol, String market) {
+    final price = (m['price'] as num?)?.toDouble() ?? 0.0;
+    if (price <= 0) return null;
+    final isUsdMarket = market == MarketHours.usStock || market == MarketHours.commodity;
+    return Quote(
+      symbol: symbol,
+      yfSymbol: symbol,
+      name: m['name'] as String? ?? symbol,
+      price: price,
+      previousClose: (m['previous_close'] as num?)?.toDouble() ?? price,
+      change: (m['change'] as num?)?.toDouble() ?? 0.0,
+      changePct: (m['change_pct'] as num?)?.toDouble() ?? 0.0,
+      currency: isUsdMarket ? 'USD' : 'INR',
+      market: market,
+      source: 'cache',
+      dayLow: (m['day_low'] as num?)?.toDouble(),
+      dayHigh: (m['day_high'] as num?)?.toDouble(),
+      open: (m['open'] as num?)?.toDouble(),
+      fxRate: isUsdMarket ? CurrencyService.instance.usdInr : null,
+    );
+  }
+
+  /// When [browseQuotes] last asked upstream for a symbol, so a long list never
+  /// repeats a live fetch on every poll.
+  static final Map<String, DateTime> _browseLiveAt = {};
+
+  /// True when a `quotes_cache` row written at [updatedAt] is still the current
+  /// price: written in the last two minutes while the market is open, or at or
+  /// after the last close once it is shut.
+  static bool isCurrentPrice(DateTime updatedAt, String market, {DateTime? now}) => !updatedAt
+      .isBefore(MarketHours.valuationTime(market, at: now).subtract(const Duration(minutes: 2)));
+
+  /// Prices for the visible part of a long list, keyed `symbol\x1Fmarket`.
+  ///
+  /// Same sources as [quotes], but it keeps using the last close while a market is
+  /// shut instead of fetching every row live, and asks upstream for a missing
+  /// symbol at most every 30s (10 min when shut). Never throws.
+  static Future<Map<String, Quote>> browseQuotes(List<({String symbol, String market})> pairs) async {
+    final result = <String, Quote>{};
+    final byMarket = <String, Set<String>>{};
+    for (final p in pairs) {
+      final pushed = PriceStore.instance.get(cacheKeyFor(p.symbol, p.market), p.market, requestedSymbol: p.symbol);
+      if (pushed != null) {
+        result['${p.symbol}\x1F${p.market}'] = pushed;
+      } else {
+        byMarket.putIfAbsent(p.market, () => {}).add(p.symbol);
+      }
+    }
+    final now = DateTime.now();
+    for (final MapEntry(key: market, value: symbols) in byMarket.entries) {
+      try {
+        DiagnosticsService.noteDbCall('quotes_cache.select(browse:$market)');
+        final rows = await Supabase.instance.client
+            .from('quotes_cache')
+            .select()
+            .inFilter('symbol', {for (final s in symbols) cacheKeyFor(s, market)}.toList())
+            .eq('market', market);
+        final bySymbol = {for (final r in rows) r['symbol'] as String: r};
+        for (final s in symbols) {
+          final row = bySymbol[cacheKeyFor(s, market)];
+          final at = DateTime.tryParse(row?['updated_at'] as String? ?? '');
+          if (row == null || at == null || !isCurrentPrice(at, market, now: now)) continue;
+          final q = _quoteFromCacheRow(row, s, market);
+          if (q != null) result['$s\x1F$market'] = q;
+        }
+      } catch (_) {
+        // Missing rows are asked for live below.
+      }
+      final gap = MarketHours.isOpen(market) ? const Duration(seconds: 30) : const Duration(minutes: 10);
+      await Future.wait([
+        for (final s in symbols)
+          if (!result.containsKey('$s\x1F$market') && now.difference(_browseLiveAt['$s\x1F$market'] ?? DateTime(2000)) > gap)
+            () async {
+              _browseLiveAt['$s\x1F$market'] = now;
+              final q = await quote(s, market);
+              if (q != null) result['$s\x1F$market'] = q;
+            }(),
+      ]);
+    }
+    return result;
+  }
+
   /// Canonical key used to look a symbol up in the server `quotes_cache`,
   /// matching exactly how the `refresh-quotes` job stores rows (underlying
   /// symbol for derivatives, index aliases mapped to canonical names, crypto
@@ -637,25 +704,7 @@ class MarketService {
           _serverCacheMaxAge) {
         return null; // stale -> fall through to a live fetch
       }
-      final price = (m['price'] as num?)?.toDouble() ?? 0.0;
-      if (price <= 0) return null;
-      final isUsdMarket = market == MarketHours.usStock || market == MarketHours.commodity;
-      return Quote(
-        symbol: symbol,
-        yfSymbol: symbol,
-        name: m['name'] as String? ?? symbol,
-        price: price,
-        previousClose: (m['previous_close'] as num?)?.toDouble() ?? price,
-        change: (m['change'] as num?)?.toDouble() ?? 0.0,
-        changePct: (m['change_pct'] as num?)?.toDouble() ?? 0.0,
-        currency: isUsdMarket ? 'USD' : 'INR',
-        market: market,
-        source: 'cache',
-        dayLow: (m['day_low'] as num?)?.toDouble(),
-        dayHigh: (m['day_high'] as num?)?.toDouble(),
-        open: (m['open'] as num?)?.toDouble(),
-        fxRate: isUsdMarket ? CurrencyService.instance.usdInr : null,
-      );
+      return _quoteFromCacheRow(m, symbol, market);
     } catch (_) {
       return null; // any failure -> live fallback, never breaks pricing
     }
