@@ -75,6 +75,21 @@ t("a stop-loss for more than is left sells only what is left", async () => {
   const o = await order(r.order_id); ok(o.status === "executed" && o.q === 2 && o.t === 180, JSON.stringify(o));
   near(await cash(u), 180 - o.c, "cash");
 });
+t("the same share sold three times overnight is sold once, never shorted", async () => {
+  await setPrice("ABC", 100); const u = await newUser(1000); await hold(u, "ABC", 1); const ids: string[] = [];
+  for (const k of ["s1", "s2", "s3"]) ids.push((await call(place, u, { symbol: "ABC", side: "sell", quantity: 1, isMarket: true, price: 100, clientOrderId: k })).order_id);
+  await run(); await run();
+  const s = (await Promise.all(ids.map(order))).map((o) => o.status).sort().join();
+  ok(s === "cancelled,cancelled,executed", s); ok(await held(u) === 0, "opened a short");
+});
+t("a short is still opened on purpose, and a repeat buy to close it never goes long", async () => {
+  await setPrice("ABC", 100); const u = await newUser(1000);
+  const go = (side: string, quantity: number, k: string) => call(place, u, { symbol: "ABC", side, quantity, isMarket: true, price: 100, clientOrderId: k });
+  await hold(u, "ABC", 1); await go("sell", 3, "a"); await run(); ok(await held(u) === -2, `sell past the holding: ${await held(u)}`);
+  const v = await newUser(1000); const w = (side: string, k: string) => call(place, v, { symbol: "ABC", side, quantity: 1, isMarket: true, price: 100, clientOrderId: k });
+  await w("sell", "b"); await run(); ok(await held(v) === -1, "short not opened");
+  await w("buy", "c"); await w("buy", "d"); await run(); await run(); ok(await held(v) === 0, `after closing: ${await held(v)}`);
+});
 t("buy by amount: whole wallet, part share, still fits after an overnight jump", async () => {
   await setPrice("ABC", 1300); const u = await newUser(1100);
   const r = await buy(u, { amount: 1100, quantity: 0.8 }); ok(r.status === "pending", JSON.stringify(r));

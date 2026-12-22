@@ -121,11 +121,12 @@ serve(async (req) => {
       if (side === "sell") {
         if (heldQty <= 0) return json({ error: `A stop-loss sell protects shares you own, and you don't own any ${symbol}.` }, 400);
         if (qty > heldQty + 1e-6) return json({ error: `You own ${heldQty} ${symbol}, so the stop-loss can't be for more than that.` }, 400);
-        isExitOrder = true;
-      } else if (heldQty < 0 && amount == null && qty <= -heldQty + 1e-6) {
-        isExitOrder = true;
       }
     }
+    // An order that fits inside the open position closes it, whether or not the app
+    // said so. Marked as an exit, a repeat still waiting once the position is gone
+    // is cancelled instead of opening a position the other way.
+    if (amount == null && (side === "sell" ? heldQty > 0 : heldQty < 0) && qty <= Math.abs(heldQty) + 1e-6) isExitOrder = true;
 
     // --- Validate exit orders against real positions ---
     if (isExitOrder) {
