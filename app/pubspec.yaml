@@ -106,6 +106,9 @@ flutter:
     - assets/logo/
     - assets/images/
     - assets/whats_new/
+    # IBM Plex, so text never waits for a download. google_fonts finds these by
+    # file name (Family-Weight.ttf), so keep the names as they are.
+    - assets/fonts/
     # Our own chart, built from the `chart/` package by `npm run build:app`. One
     # self-contained file on purpose: it has to draw with no network.
     - assets/chart.html
