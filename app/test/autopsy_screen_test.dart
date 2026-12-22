@@ -86,6 +86,8 @@ void main() {
     await pump(tester);
     final share = find.text('Share P&L card');
     await tester.scrollUntilVisible(share, 120, scrollable: find.byType(Scrollable).last);
+    await tester.ensureVisible(share);
+    await tester.pump();
     await tester.tap(share);
     await tester.pumpAndSettle();
     expect(find.text('Share on WhatsApp'), findsOneWidget);

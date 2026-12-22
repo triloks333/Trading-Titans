@@ -11,7 +11,9 @@ import '../../widgets/contest_trade_sheet.dart';
 import '../../widgets/error_state.dart';
 import '../../widgets/price_freshness_note.dart';
 import '../../widgets/skeleton.dart';
+import '../../widgets/titan_avatar.dart';
 import 'contest_market_screen.dart';
+import 'user_profile_screen.dart';
 
 /// The Titans Cup: header with countdown, join or your entry, then the
 /// leaderboard, your trades and the rules. Pushed on its own, or drawn inside
@@ -328,6 +330,18 @@ class _ContestScreenState extends State<ContestScreen> {
           _stat('Players', '$entrants'),
           _stat('Contest cash', cupMoney((c['starting_cash'] as num?) ?? 0)),
         ]),
+        if (cupPrize(c) case final prize?) ...[
+          const SizedBox(height: AppSpacing.md),
+          Divider(height: 1, color: AppColors.titanGold.withValues(alpha: 0.4)),
+          const SizedBox(height: AppSpacing.md),
+          Text("WINNER'S PRIZE", style: AppText.sectionLabel),
+          const SizedBox(height: 2),
+          Text('Finish #1 and your Cup profit is added to your wallet as virtual cash.', key: const Key('contest_prize'), style: AppText.body),
+          if ((prize.now ?? 0) > 0) ...[
+            const SizedBox(height: AppSpacing.xs),
+            Text('Worth ${cupMoney(prize.now!)} right now', key: const Key('contest_prize_now'), style: AppText.bodyBold),
+          ],
+        ],
       ]),
     );
   }
@@ -347,7 +361,12 @@ class _ContestScreenState extends State<ContestScreen> {
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         Text('Everyone starts with the same ${cupMoney((c['starting_cash'] as num?) ?? 0)}', style: AppText.bodyBold),
         const SizedBox(height: AppSpacing.xs),
-        Text('Your main wallet is not touched. Highest balance on Sunday night wins a badge and XP.', style: AppText.body),
+        Text(
+          cupPrize(c) == null
+              ? 'Your main wallet is not touched. Highest balance on Sunday night wins a badge and XP.'
+              : 'You cannot lose money from your main wallet. Highest balance on Sunday night wins the prize, a badge and XP.',
+          style: AppText.body,
+        ),
         if (((_current?['entrants'] as num?) ?? 0) > 0) ...[
           const SizedBox(height: AppSpacing.xs),
           Text(
@@ -405,6 +424,7 @@ class _ContestScreenState extends State<ContestScreen> {
   Widget _winnersCard() {
     final last = _current?['last_finished'];
     final title = last is Map ? '${last['title'] ?? ''}' : '';
+    final prize = last is Map ? last['prize'] as num? : null;
     return _card(
       key: const Key('contest_winners'),
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -421,7 +441,15 @@ class _ContestScreenState extends State<ContestScreen> {
               }),
               const SizedBox(width: AppSpacing.sm),
               SizedBox(width: 28, child: Text('#${r['rank']}', style: AppFonts.mono(size: 13, weight: FontWeight.w600, color: AppColors.ink))),
-              Expanded(child: Text('${r['name'] ?? 'Titan'}${r['is_me'] == true ? ' (you)' : ''}', style: AppText.bodyBold, overflow: TextOverflow.ellipsis)),
+              TitanAvatar(userId: r['user_id'] as String?, name: r['name'] as String?, size: 28, onTap: _profileOf(r)),
+              const SizedBox(width: AppSpacing.sm),
+              Expanded(
+                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  Text('${r['name'] ?? 'Titan'}${r['is_me'] == true ? ' (you)' : ''}', style: AppText.bodyBold, overflow: TextOverflow.ellipsis),
+                  if (r['rank'] == 1 && prize != null)
+                    Text('Won ${cupMoney(prize)} for their wallet', key: const Key('contest_winner_prize'), style: AppText.bodySmall),
+                ]),
+              ),
               Text(contestPct(r['return_pct'] as num?), style: AppFonts.mono(size: 13, weight: FontWeight.w600, color: ((r['return_pct'] as num?) ?? 0) >= 0 ? AppColors.bull : AppColors.bear)),
             ]),
           ),
@@ -468,6 +496,12 @@ class _ContestScreenState extends State<ContestScreen> {
     ];
   }
 
+  /// Opens a player's profile. Null (not tappable) until the server sends who they are.
+  VoidCallback? _profileOf(Map<String, dynamic> r) {
+    final id = r['user_id'] as String?;
+    return id == null ? null : () => openUserProfile(context, id);
+  }
+
   Widget _boardRow(Map<String, dynamic> r) {
     final rank = (r['rank'] as num?)?.toInt();
     final isMe = r['is_me'] == true;
@@ -477,7 +511,9 @@ class _ContestScreenState extends State<ContestScreen> {
     final trades = (r['trades'] as num?)?.toInt() ?? 0;
     final tradesText = trades == 1 ? '1 trade' : '$trades trades';
     final badge = badgeLabel(r['badge'] as String?);
-    return Container(
+    return InkWell(
+      onTap: _profileOf(r),
+      child: Container(
       color: isMe ? AppColors.goldPale : null,
       padding: const EdgeInsets.symmetric(horizontal: AppSpacing.lg, vertical: 10),
       child: Row(children: [
@@ -485,6 +521,8 @@ class _ContestScreenState extends State<ContestScreen> {
           width: 36,
           child: Text(rank == null ? '–' : '#$rank', style: AppFonts.mono(size: 13, weight: FontWeight.w600, color: rank != null && rank <= 3 ? AppColors.titanGold : AppColors.ink3)),
         ),
+        TitanAvatar(userId: r['user_id'] as String?, name: r['name'] as String?),
+        const SizedBox(width: AppSpacing.md),
         Expanded(
           child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
             Text(isMe ? '${r['name'] ?? 'Titan'} (you)' : '${r['name'] ?? 'Titan'}', style: AppText.bodyBold, overflow: TextOverflow.ellipsis),
@@ -499,6 +537,7 @@ class _ContestScreenState extends State<ContestScreen> {
           Text(cupMoney(live?.equity ?? (r['equity'] as num?) ?? 0), style: AppText.bodySmall),
         ]),
       ]),
+      ),
     );
   }
 
@@ -543,9 +582,10 @@ class _ContestScreenState extends State<ContestScreen> {
     final us = markets.contains(MarketHours.usStock);
     final usHours = MarketHours.isUsDst() ? '19:00 to 01:30' : '20:00 to 02:30';
     final minPrice = (c['min_price'] as num?) ?? 0;
+    final prize = cupPrize(c) != null;
     final lines = [
       'Free to join. Entries close Thursday at 11:59 PM, and the contest ends Sunday at midnight.',
-      'Everyone starts with the same $cash of contest cash. Your main wallet is never touched.',
+      'Everyone starts with the same $cash of contest cash. ${prize ? 'Losses in the Cup never touch your main wallet.' : 'Your main wallet is never touched.'}',
       'Trade $joined at live prices. Futures and options are not part of the Cup.',
       'Indian stocks trade 09:15 to 15:30 IST on market days.${us ? ' US stocks trade $usHours IST on US market days.' : ''} Crypto never closes.',
       if (us) 'US stocks are bought in rupees. The dollar rate is set once and stays the same all week, so only the share price moves your balance.',
@@ -553,7 +593,13 @@ class _ContestScreenState extends State<ContestScreen> {
       'One holding can be at most ${c['max_position_pct'] ?? 25}% of your starting cash.',
       'Each trade costs a ${((c['fee_bps'] as num?) ?? 10) / 100}% fee, and you get up to ${c['max_trades'] ?? 200} trades a week.',
       'You need ${c['min_trades'] ?? 3} trades to be ranked. Everyone who joined is on the leaderboard, and the highest ranked balance wins.',
-      'Prizes are badges and XP only. There is no real money, entry fee or cash prize.',
+      if (prize) ...[
+        'The winner gets the profit they made in the Cup added to their main wallet when the Cup ends. No profit, no prize.',
+        'If balances are equal, the player with fewer trades wins, then whoever joined first.',
+        'Everyone who is ranked gets a badge and XP.',
+        'All of it is virtual cash. There is no real money and no entry fee, and the prize does not count as trading profit in the League.',
+      ] else
+        'Prizes are badges and XP only. There is no real money, entry fee or cash prize.',
       'New accounts can join 24 hours after sign-up. One entry per person.',
     ];
     return _card(

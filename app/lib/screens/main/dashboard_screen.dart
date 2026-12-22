@@ -18,6 +18,7 @@ import '../../services/analytics_service.dart';
 import '../../services/app_flags_service.dart';
 import '../../services/auth_service.dart';
 import '../../services/chat_service.dart';
+import '../../services/friend_chat_service.dart';
 import '../../services/currency_service.dart';
 import '../../services/nav_tab_service.dart';
 import '../../services/plan_service.dart';
@@ -257,6 +258,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
   }
 
   Future<void> _loadExtras() async {
+    unawaited(FriendChatService.instance.refreshBadge());
     SupabaseService().listBlogPosts().then((posts) {
       if (mounted) setState(() => _news = posts.where((p) => p['published_at'] != null).toList());
     }).catchError((_) {});
@@ -409,11 +411,15 @@ class _DashboardScreenState extends State<DashboardScreen> {
             ),
           ]),
         ),
-        _badged(AuthIconButton(icon: Icons.chat_bubble_outline_rounded, label: 'Titans Room chat', onTap: () {
-          ChurnTelemetryService.instance.recordButtonTap('home_header_titans_room_chat_btn');
-          _openChat();
-        }),
-            count: _newChats),
+        ValueListenableBuilder<int>(
+          valueListenable: FriendChatService.instance.badge,
+          builder: (_, fromFriends, _) =>
+              _badged(AuthIconButton(icon: Icons.chat_bubble_outline_rounded, label: 'Titans Room chat', onTap: () {
+            ChurnTelemetryService.instance.recordButtonTap('home_header_titans_room_chat_btn');
+            _openChat();
+          }),
+                  count: _newChats + fromFriends),
+        ),
         const SizedBox(width: 8),
         TitanShowcase(
           showcaseKey: _alertsKey,
@@ -790,7 +796,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
   Widget _roomCard() {
     final m = _lastChat;
     final preview = m == null
-        ? 'Chat, support tickets & wishlist'
+        ? 'Room, friends chat & wishlist'
         : '${m.authorName ?? 'Titan'}: ${m.body?.trim().isNotEmpty == true ? m.body!.trim() : m.kind == 'voice' ? 'Voice note' : 'Photo'}';
     return _cardRow(
       onTap: () {

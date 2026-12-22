@@ -6,12 +6,35 @@
 // channelSet is push_tokens.channel_set: what the build on that phone created.
 //   1 (or null)  builds up to 2.1.2
 //   2            2.1.3 on: own channels for chat, league, news and risk alerts
+//   3            the version with Settings > Notification sounds: friends chat too
 // Naming a channel the phone does not have drops the push into Android's
 // "Miscellaneous", with no pop-up, so never send a new id to an old set.
+//
+// soundChannels is push_tokens.sound_channels: type -> channel, for the alerts
+// whose sound was changed on that phone. Such a channel replaces the usual one,
+// which the phone has deleted. tag is action_data.tag; it tells friends chat from
+// Titans Room, which share the action_type "chat".
 export function channelFor(
   t: string | null | undefined,
   channelSet?: number | null,
+  soundChannels?: unknown,
+  tag?: unknown,
 ): { channel: string; type: string } {
+  const usual = usualChannelFor(t, channelSet, tag);
+  const own = (soundChannels as Record<string, unknown> | null | undefined)?.[usual.type];
+  return typeof own === "string" && own.startsWith(`${usual.type}_sound_`)
+    ? { channel: own, type: usual.type }
+    : usual;
+}
+
+function usualChannelFor(
+  t: string | null | undefined,
+  channelSet?: number | null,
+  tag?: unknown,
+): { channel: string; type: string } {
+  if ((channelSet ?? 1) >= 3 && t === "chat" && tag === "friends_chat") {
+    return { channel: "friends_chat_channel_v1", type: "friends_chat" };
+  }
   if ((channelSet ?? 1) >= 2) {
     switch (t) {
       case "chat":

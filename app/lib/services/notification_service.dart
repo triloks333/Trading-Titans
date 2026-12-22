@@ -9,8 +9,10 @@ import '../screens/main/notifications_screen.dart'
     show openNotificationCta, parseActionData;
 import 'auth_service.dart' show AuthService;
 import 'chat_service.dart';
+import 'friend_chat_service.dart';
 import 'churn_telemetry_service.dart';
 import 'firebase_service.dart';
+import 'notification_sounds.dart';
 
 /// Classifies a notification so it can be mapped to a dedicated Android
 /// channel and an iOS sound file. [broadcast] is the designated default category
@@ -23,6 +25,7 @@ enum NotificationCategory {
   broadcast, // default
   reward,
   chat,
+  friendsChat,
   league,
   news,
   riskAlert,
@@ -34,6 +37,8 @@ enum NotificationCategory {
 /// [soundName] is the base file name without extension; it resolves to an
 /// Android raw resource and an iOS `<soundName>.caf` bundled file.
 class _CategoryConfig {
+  /// FCM `data.type`, as `channelFor()` in `_shared/push_channels.ts` sends it.
+  final String type;
   final String androidChannelId;
   final String androidChannelName;
   final String androidChannelDescription;
@@ -45,6 +50,7 @@ class _CategoryConfig {
   final String? replacesChannelId;
 
   const _CategoryConfig({
+    required this.type,
     required this.androidChannelId,
     required this.androidChannelName,
     required this.androidChannelDescription,
@@ -72,6 +78,28 @@ class ShowNotificationResult {
   });
 }
 
+/// Phone settings that win over the sound chosen in the app.
+enum PhoneOverride { off, silenced, changed }
+
+/// One row of Settings > Notification sounds.
+class AlertSound {
+  const AlertSound({
+    required this.category,
+    required this.name,
+    required this.description,
+    required this.choice,
+    required this.isOriginal,
+    this.override,
+  });
+
+  final NotificationCategory category;
+  final String name;
+  final String description;
+  final SoundChoice choice;
+  final bool isOriginal;
+  final PhoneOverride? override;
+}
+
 class NotificationService {
   NotificationService._internal();
   static final NotificationService instance = NotificationService._internal();
@@ -88,9 +116,33 @@ class NotificationService {
 
   /// Which set of Android channels this build has, saved with the push token so
   /// the server only names channels that exist on the phone. 1 is every build up
-  /// to 2.1.2; 2 adds chat v2, league, news and risk alerts. Raise it, and teach
-  /// `_shared/push_channels.ts` the new set, whenever a channel id is added.
-  static const int channelSet = 2;
+  /// to 2.1.2; 2 adds chat v2, league, news and risk alerts; 3 adds friends chat.
+  /// Raise it, and teach `_shared/push_channels.ts` the new set, whenever a channel id is added.
+  static const int channelSet = 3;
+
+  /// The sounds chosen on this phone, by [_CategoryConfig.type]. Each has its own
+  /// channel, which replaces the category's usual one.
+  Map<String, SoundPick> _picks = {};
+
+  /// Saving the token and changing a sound both write the phone's channels to the
+  /// server, so they take turns.
+  Future<void>? _busy;
+  Future<T> _inTurn<T>(Future<T> Function() work) async {
+    while (_busy != null) {
+      await _busy;
+    }
+    final done = Completer<void>();
+    _busy = done.future;
+    try {
+      return await work();
+    } finally {
+      _busy = null;
+      done.complete();
+    }
+  }
+
+  AndroidFlutterLocalNotificationsPlugin? get _android => _notificationsPlugin
+      .resolvePlatformSpecificImplementation<AndroidFlutterLocalNotificationsPlugin>();
 
   /// True once every channel of [channelSet] is on the phone.
   bool _channelSetReady = false;
@@ -106,44 +158,55 @@ class NotificationService {
   /// before the files existed, so adding `res/raw/<soundName>.ogg` under those
   /// same names gives them their sound on phones that already have the channel.
   /// Do not rename those files. `scripts/sounds/` builds them.
+  ///
+  /// To add a kind of alert: an enum value, an entry here, its sound in
+  /// `scripts/sounds/`, [channelSet], and `_shared/push_channels.ts`. The sound
+  /// settings screen and people's own sounds pick it up from this map.
   static const Map<NotificationCategory, _CategoryConfig> _categoryConfig = {
     NotificationCategory.orderExecuted: _CategoryConfig(
+      type: 'order_executed',
       androidChannelId: 'order_executed_channel_v1',
       androidChannelName: 'Order Executed',
       androidChannelDescription: 'Notifications for executed orders',
       soundName: 'order_executed',
     ),
     NotificationCategory.orderPending: _CategoryConfig(
+      type: 'order_pending',
       androidChannelId: 'order_pending_channel_v1',
       androidChannelName: 'Order Pending',
       androidChannelDescription: 'Notifications for pending orders',
       soundName: 'order_pending',
     ),
     NotificationCategory.orderFailed: _CategoryConfig(
+      type: 'order_failed',
       androidChannelId: 'order_failed_channel_v1',
       androidChannelName: 'Order Failed',
       androidChannelDescription: 'Notifications for failed orders',
       soundName: 'order_failed',
     ),
     NotificationCategory.priceAlert: _CategoryConfig(
+      type: 'price_alert',
       androidChannelId: 'price_alert_channel_v1',
       androidChannelName: 'Price Alerts',
       androidChannelDescription: 'Notifications for price alerts',
       soundName: 'price_alert',
     ),
     NotificationCategory.broadcast: _CategoryConfig(
+      type: 'broadcast',
       androidChannelId: 'broadcast_channel_v1',
       androidChannelName: 'Announcements',
       androidChannelDescription: 'General announcements and broadcasts',
       soundName: 'broadcast',
     ),
     NotificationCategory.reward: _CategoryConfig(
+      type: 'reward',
       androidChannelId: 'reward_channel_v1',
       androidChannelName: 'Rewards',
       androidChannelDescription: 'Notifications for rewards',
       soundName: 'reward',
     ),
     NotificationCategory.chat: _CategoryConfig(
+      type: 'chat',
       // v1 was created with the 'broadcast' sound, which can never change.
       androidChannelId: 'chat_channel_v2',
       androidChannelName: 'Titans Room',
@@ -151,7 +214,16 @@ class NotificationService {
       soundName: 'chat',
       replacesChannelId: _oldChatChannelId,
     ),
+    NotificationCategory.friendsChat: _CategoryConfig(
+      type: 'friends_chat',
+      androidChannelId: 'friends_chat_channel_v1',
+      androidChannelName: 'Friends Chat',
+      androidChannelDescription: 'Messages from your friends',
+      soundName: 'friends_chat',
+      replacesChannelId: 'chat_channel_v2',
+    ),
     NotificationCategory.league: _CategoryConfig(
+      type: 'league',
       androidChannelId: 'league_channel_v1',
       androidChannelName: 'Titans Cup & League',
       androidChannelDescription: 'Titans Cup and league updates',
@@ -159,6 +231,7 @@ class NotificationService {
       replacesChannelId: 'broadcast_channel_v1',
     ),
     NotificationCategory.news: _CategoryConfig(
+      type: 'news',
       androidChannelId: 'news_channel_v1',
       androidChannelName: 'News',
       androidChannelDescription: 'Market news',
@@ -166,6 +239,7 @@ class NotificationService {
       replacesChannelId: 'broadcast_channel_v1',
     ),
     NotificationCategory.riskAlert: _CategoryConfig(
+      type: 'risk_alert',
       androidChannelId: 'risk_alert_channel_v1',
       androidChannelName: 'Risk Alerts',
       androidChannelDescription: 'Warnings about your balance and positions',
@@ -204,8 +278,12 @@ class NotificationService {
           final replyText = response.input;
           if (replyText != null && replyText.trim().isNotEmpty) {
             try {
-              await ChatService.instance.sendText(replyText.trim(),
-                  replyToId: chatMessageIdFrom(response.payload));
+              final replyTo = chatMessageIdFrom(response.payload);
+              if (isFriendsChat(response.payload)) {
+                await FriendChatService.instance.sendText(replyText.trim(), replyToId: replyTo);
+              } else {
+                await ChatService.instance.sendText(replyText.trim(), replyToId: replyTo);
+              }
             } catch (e) {
               debugPrint('Direct reply error: $e');
             }
@@ -220,7 +298,15 @@ class NotificationService {
           return;
         }
         if (response.actionId == 'chat_mute_8h') {
-          await ChatService.muteNotificationsFor(const Duration(hours: 8));
+          if (isFriendsChat(response.payload)) {
+            try {
+              await FriendChatService.instance.mute(const Duration(hours: 8));
+            } catch (e) {
+              debugPrint('Mute friends chat error: $e');
+            }
+          } else {
+            await ChatService.muteNotificationsFor(const Duration(hours: 8));
+          }
           final id = response.id;
           if (id != null) {
             await _notificationsPlugin.cancel(id: id);
@@ -249,9 +335,7 @@ class NotificationService {
   Future<void> _ensureChannels() async {
     if (_channelsEnsured) return;
 
-    final AndroidFlutterLocalNotificationsPlugin? android = _notificationsPlugin
-        .resolvePlatformSpecificImplementation<
-            AndroidFlutterLocalNotificationsPlugin>();
+    final android = _android;
     if (android == null) {
       // Non-Android platform; nothing to create.
       _channelsEnsured = true;
@@ -272,9 +356,24 @@ class NotificationService {
       debugPrint('Failed to query existing notification channels: $e');
     }
 
+    _picks = await NotificationSounds.instance.load();
+    unawaited(NotificationSounds.instance.prune(_picks.values));
+
     var allReady = true;
     for (final entry in _categoryConfig.entries) {
       final config = entry.value;
+
+      final pick = _picks[config.type];
+      if (pick != null) {
+        if (existingChannels.containsKey(pick.channelId)) continue;
+        try {
+          await _createPickedChannel(config, pick, null);
+          continue;
+        } catch (e) {
+          debugPrint('Failed to recreate channel ${pick.channelId}: $e');
+          _picks.remove(config.type);
+        }
+      }
 
       // Skip channels that already exist (R4.3).
       if (existingChannels.containsKey(config.androidChannelId)) {
@@ -325,6 +424,118 @@ class NotificationService {
 
     _channelSetReady = allReady;
     _channelsEnsured = true;
+  }
+
+  /// A channel for the sound chosen on this phone. Copies what the person set on
+  /// [current] in phone settings (pop-up, vibration), but not its sound.
+  Future<void> _createPickedChannel(
+          _CategoryConfig config, SoundPick pick, AndroidNotificationChannel? current) async =>
+      _android?.createNotificationChannel(AndroidNotificationChannel(
+        pick.channelId,
+        config.androidChannelName,
+        description: config.androidChannelDescription,
+        importance: current?.importance ?? Importance.max,
+        enableVibration: current?.enableVibration ?? true,
+        playSound: pick.choice.source != SoundSource.silent,
+        sound: pick.choice.android,
+      ));
+
+  /// Every kind of alert with the sound it makes on this phone now.
+  Future<List<AlertSound>> alertSounds() async {
+    await _initLocalNotifications();
+    final channels = {
+      for (final c in await _android?.getNotificationChannels() ?? const <AndroidNotificationChannel>[]) c.id: c,
+    };
+    return [
+      for (final MapEntry(key: category, value: config) in _categoryConfig.entries)
+        AlertSound(
+          category: category,
+          name: config.androidChannelName,
+          description: config.androidChannelDescription,
+          choice: _choiceFor(config),
+          isOriginal: _choiceFor(config).sameSound(_originalFor(config)),
+          override: _overrideIn(channels[_channelIdNow(config)], _choiceFor(config)),
+        ),
+    ];
+  }
+
+  Future<bool> alertsAllowed() async => await _android?.areNotificationsEnabled() ?? true;
+
+  static SoundChoice originalSoundFor(NotificationCategory category) => _originalFor(_categoryConfig[category]!);
+
+  static SoundChoice _originalFor(_CategoryConfig config) =>
+      SoundChoice(SoundSource.library, 'Original', config.soundName);
+
+  SoundChoice _choiceFor(_CategoryConfig config) => _picks[config.type]?.choice ?? _originalFor(config);
+
+  String _channelIdNow(_CategoryConfig config) => _picks[config.type]?.channelId ?? config.androidChannelId;
+
+  /// What phone settings say instead of [choice]; they always win over the app.
+  static PhoneOverride? _overrideIn(AndroidNotificationChannel? channel, SoundChoice choice) {
+    if (channel == null) return null;
+    if (channel.importance == Importance.none) return PhoneOverride.off;
+    if (channel.importance.value < Importance.defaultImportance.value) return PhoneOverride.silenced;
+    if (choice.source == SoundSource.silent) return channel.playSound ? PhoneOverride.changed : null;
+    if (!channel.playSound) return PhoneOverride.silenced;
+    if (choice.source == SoundSource.phoneDefault) return null;
+    return channel.sound?.sound == choice.value ? null : PhoneOverride.changed;
+  }
+
+  /// Puts [choice] on [category], on this phone only. False when it could not be
+  /// saved (no connection); the old sound then stays.
+  ///
+  /// The server is told the new channel before the old one goes, because while the
+  /// app is closed Android plays the sound of whichever channel the push names.
+  Future<bool> setSound(NotificationCategory category, SoundChoice choice) async {
+    await _initLocalNotifications();
+    return _inTurn(() async {
+      final config = _categoryConfig[category]!;
+      final android = _android;
+      if (android == null) return false;
+
+      final pick = SoundPick(choice,
+          '${config.type}_sound_${DateTime.now().millisecondsSinceEpoch.toRadixString(36)}');
+      final picks = {..._picks, config.type: pick};
+      try {
+        final oldId = _channelIdNow(config);
+        final channels = await android.getNotificationChannels() ?? const [];
+        await _createPickedChannel(config, pick, channels.where((c) => c.id == oldId).firstOrNull);
+        final token = await readToken();
+        if (token == null || !await saveToken(token, picks)) {
+          await android.deleteNotificationChannel(channelId: pick.channelId);
+          return false;
+        }
+      } catch (e) {
+        debugPrint('Could not change the ${config.type} sound: $e');
+        try {
+          await android.deleteNotificationChannel(channelId: pick.channelId);
+        } catch (_) {}
+        return false;
+      }
+      _picks = picks;
+      await NotificationSounds.instance.save(picks);
+      await _deleteUnusedChannels();
+      await NotificationSounds.instance.prune(picks.values);
+      return true;
+    });
+  }
+
+  /// Removes our channels no push will name any more, so phone settings do not list
+  /// an alert twice. Only after the server has the current ones.
+  Future<void> _deleteUnusedChannels() async {
+    try {
+      final android = _android;
+      final inUse = {for (final c in _categoryConfig.values) _channelIdNow(c)};
+      final ours = {_oldChatChannelId, for (final c in _categoryConfig.values) c.androidChannelId};
+      for (final c in await android?.getNotificationChannels() ?? const <AndroidNotificationChannel>[]) {
+        if (inUse.contains(c.id)) continue;
+        if (ours.contains(c.id) || c.id.contains('_sound_')) {
+          await android!.deleteNotificationChannel(channelId: c.id);
+        }
+      }
+    } catch (e) {
+      debugPrint('Could not tidy up notification channels: $e');
+    }
   }
 
   /// [askPermission] false skips the OS prompt: a brand-new guest is asked after
@@ -406,7 +617,12 @@ class NotificationService {
         if (title.isEmpty && body.isEmpty) return;
 
         final category = categoryFromType(data['type']);
-        if (category == NotificationCategory.chat) {
+        // The server already skips people who muted Friends chat, so only "is it
+        // on screen" is left to check.
+        if (isFriendsChat(data)) {
+          if (FriendChatService.isOpen) return;
+          unawaited(FriendChatService.instance.refreshBadge());
+        } else if (category == NotificationCategory.chat) {
           final isEveryone = data['is_everyone'] == 'true' ||
               data['is_everyone'] == true ||
               data['tag'] == '@everyone';
@@ -487,6 +703,13 @@ class NotificationService {
         _orderCategories.contains(last.category);
   }
 
+  /// Whether a push, or the payload of the alert drawn for it, is from Friends
+  /// chat rather than the Titans Room. Goes by the tag, because the type it
+  /// arrives with depends on the app build.
+  @visibleForTesting
+  static bool isFriendsChat(Object? payloadOrData) =>
+      parseActionData(payloadOrData)?['tag'] == 'friends_chat';
+
   /// The chat message a push is about, so the tray's Reply button answers it.
   @visibleForTesting
   static String? chatMessageIdFrom(String? payload) {
@@ -526,50 +749,59 @@ class NotificationService {
         fallbackToList: true);
   }
 
-  Future<void> _registerToken(String token) async {
+  @visibleForTesting
+  Future<String?> Function() readToken = () => FirebaseMessaging.instance.getToken();
+
+  @visibleForTesting
+  late Future<bool> Function(String token, Map<String, SoundPick> picks) saveToken = _saveToken;
+
+  Future<void> _registerToken(String token) => _inTurn(() async {
+        if (await saveToken(token, _picks) && _channelSetReady) await _deleteUnusedChannels();
+      });
+
+  /// Tells the server about this phone. True when it also took the channels the
+  /// phone has, so pushes will name them.
+  Future<bool> _saveToken(String token, Map<String, SoundPick> picks) async {
     final supabase = Supabase.instance.client;
     final user = supabase.auth.currentUser;
     if (user == null) {
       debugPrint('User not signed in. Skipping token sync.');
-      return;
+      return false;
     }
-
-    final platformStr = Platform.isIOS ? 'ios' : 'android';
 
     final row = {
       'user_id': user.id,
       'token': token,
-      'platform': platformStr,
+      'platform': Platform.isIOS ? 'ios' : 'android',
       'last_seen_at': DateTime.now().toUtc().toIso8601String(),
       'is_active': true,
     };
     final claimsChannelSet = Platform.isAndroid && _channelSetReady;
+    final channels = {
+      if (claimsChannelSet) 'channel_set': channelSet,
+      if (Platform.isAndroid) 'sound_channels': {for (final e in picks.entries) e.key: e.value.channelId},
+    };
 
     try {
-      await supabase.from('push_tokens').upsert(
-          {...row, if (claimsChannelSet) 'channel_set': channelSet},
-          onConflict: 'token');
+      await supabase.from('push_tokens').upsert({...row, ...channels}, onConflict: 'token');
       debugPrint('Push token registered successfully.');
-      // From here the server sends chat to the new channel, so the old one would
-      // only be a second "Titans Room" in phone settings.
-      if (claimsChannelSet) {
-        await _notificationsPlugin
-            .resolvePlatformSpecificImplementation<
-                AndroidFlutterLocalNotificationsPlugin>()
-            ?.deleteNotificationChannel(channelId: _oldChatChannelId);
-      }
+      return Platform.isAndroid;
     } on PostgrestException catch (e) {
-      // The server may not have channel_set yet. The token matters more: without
-      // it there are no pushes at all.
-      debugPrint('Push token save refused ($e); retrying without channel_set');
-      try {
-        await supabase.from('push_tokens').upsert(row, onConflict: 'token');
-      } catch (e2) {
-        debugPrint('Failed to save push token to database: $e2');
+      // The server may not have the newest column yet. The token matters more:
+      // without it there are no pushes at all.
+      debugPrint('Push token save refused ($e); retrying without channels');
+      for (final fewer in [if (claimsChannelSet) {'channel_set': channelSet}, const <String, Object>{}]) {
+        try {
+          await supabase.from('push_tokens').upsert({...row, ...fewer}, onConflict: 'token');
+          break;
+        } catch (e2) {
+          debugPrint('Failed to save push token to database: $e2');
+        }
       }
     } catch (e) {
       debugPrint('Failed to save push token to database: $e');
     }
+    return false;
   }
 
   /// Posts a local notification using the channel/sound mapped to [category].
@@ -613,8 +845,10 @@ class NotificationService {
     }
     // _categoryConfig is total over the enum, so the default always resolves.
     final resolved = config!;
+    final channelId = _channelIdNow(resolved);
+    final choice = _choiceFor(resolved);
 
-    final List<AndroidNotificationAction>? chatActions = category == NotificationCategory.chat
+    final List<AndroidNotificationAction>? chatActions = isChat(category)
         ? const [
             AndroidNotificationAction(
               'chat_reply',
@@ -639,12 +873,13 @@ class NotificationService {
         : null;
 
     final AndroidNotificationDetails androidDetails = AndroidNotificationDetails(
-      resolved.androidChannelId,
+      channelId,
       resolved.androidChannelName,
       channelDescription: resolved.androidChannelDescription,
       importance: Importance.max,
       priority: Priority.high,
-      sound: RawResourceAndroidNotificationSound(resolved.soundName),
+      playSound: choice.source != SoundSource.silent,
+      sound: choice.android,
       silent: silent,
       ticker: 'ticker',
       actions: chatActions,
@@ -678,7 +913,7 @@ class NotificationService {
     } catch (e) {
       debugPrint('showNotification: custom-sound post failed ($e); retrying with default sound');
       final AndroidNotificationDetails fallbackAndroid = AndroidNotificationDetails(
-        resolved.androidChannelId,
+        channelId,
         resolved.androidChannelName,
         channelDescription: resolved.androidChannelDescription,
         importance: Importance.max,
@@ -713,7 +948,7 @@ class NotificationService {
     );
   }
 
-  /// The Android channel id mapped to [category].
+  /// The Android channel [category] has until someone picks another sound for it.
   ///
   /// Must stay identical to the ids `channelFor()` in the edge functions'
   /// `_shared/push_channels.ts` writes into `android.notification.channel_id`. If they drift,
@@ -728,6 +963,10 @@ class NotificationService {
   static String soundNameFor(NotificationCategory category) =>
       _categoryConfig[category]!.soundName;
 
+  /// Titans Room or friends chat.
+  static bool isChat(NotificationCategory c) =>
+      c == NotificationCategory.chat || c == NotificationCategory.friendsChat;
+
   /// Maps a push `data.type` value to a notification category for channel/sound
   /// selection. Unknown/absent types fall back to the default (broadcast).
   ///
@@ -736,29 +975,11 @@ class NotificationService {
   /// `notifications.action_type` -> `channelFor()` in the push-notification edge
   /// function -> `data.type` -> here.
   static NotificationCategory categoryFromType(String? type) {
-    switch (type) {
-      case 'price_alert':
-        return NotificationCategory.priceAlert;
-      case 'order':
-      case 'order_executed':
-        return NotificationCategory.orderExecuted;
-      case 'order_pending':
-        return NotificationCategory.orderPending;
-      case 'order_failed':
-        return NotificationCategory.orderFailed;
-      case 'reward':
-        return NotificationCategory.reward;
-      case 'chat':
-        return NotificationCategory.chat;
-      case 'league':
-        return NotificationCategory.league;
-      case 'news':
-        return NotificationCategory.news;
-      case 'risk_alert':
-        return NotificationCategory.riskAlert;
-      default:
-        return NotificationCategory.broadcast;
+    if (type == 'order') return NotificationCategory.orderExecuted;
+    for (final MapEntry(:key, :value) in _categoryConfig.entries) {
+      if (value.type == type) return key;
     }
+    return _defaultCategory;
   }
 
   void dispose() {

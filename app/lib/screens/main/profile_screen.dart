@@ -1,11 +1,14 @@
 import 'package:flutter/material.dart';
 import 'chat_screen.dart';
+import 'friends_screen.dart';
+import 'support_tickets_screen.dart';
 import 'package:provider/provider.dart';
 import 'package:intl/intl.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 
 import '../../core/theme.dart';
 import '../../services/churn_telemetry_service.dart';
+import '../../services/friend_chat_service.dart';
 import '../../core/money.dart';
 import '../../core/app_constants.dart';
 import '../../services/auth_service.dart';
@@ -15,6 +18,8 @@ import '../../services/plan_service.dart';
 import '../../services/currency_service.dart';
 import '../../widgets/report_issue_sheet.dart';
 import '../../widgets/auth_kit.dart';
+import '../../widgets/profile_photo_sheet.dart';
+import '../../widgets/titan_avatar.dart';
 import '../../models/challenge.dart';
 import '../../services/supabase_service.dart';
 import 'subscribe_screen.dart';
@@ -30,6 +35,7 @@ import 'notifications_screen.dart';
 import 'refer_earn_screen.dart';
 import 'settings_screen.dart';
 import 'admin_panel_screen.dart';
+import 'user_profile_screen.dart';
 
 class ProfileScreen extends StatefulWidget {
   const ProfileScreen({super.key});
@@ -42,6 +48,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
   // Live figures behind the header tags and row badges. Null until loaded (or if
   // a lookup fails), in which case that tag or badge is simply not shown.
   int? _level, _rank, _activeChallenges, _watchlists, _unread;
+  FriendChatSummary? _friends;
   String _version = '';
 
   @override
@@ -66,6 +73,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
       me == null
           ? Future.value(null)
           : safe(api.client.from('notifications').select('id').eq('user_id', me).eq('is_read', false)),
+      safe(FriendChatService.instance.summary()),
     ]);
     if (!mounted) return;
     final stats = results[0] as Map<String, int>?;
@@ -80,6 +88,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
       _activeChallenges = challenges?.where((c) => !c.isComplete).length;
       _watchlists = lists?.length;
       _unread = unread?.length;
+      _friends = results[5] as FriendChatSummary?;
     });
   }
 
@@ -116,11 +125,33 @@ class _ProfileScreenState extends State<ProfileScreen> {
             children: [
               // Identity: avatar, name, email, tags; theme toggle on the right.
               Row(children: [
-                CircleAvatar(
-                  radius: 30,
-                  backgroundColor: AppColors.imperialGold,
-                  child: Text((user?.name ?? 'T').trim().characters.firstOrNull?.toUpperCase() ?? 'T',
-                      style: AppFonts.sans(size: 22, weight: FontWeight.w700, color: Colors.white)),
+                Semantics(
+                  button: true,
+                  label: 'Change profile photo',
+                  excludeSemantics: true,
+                  child: GestureDetector(
+                    key: const Key('profile_photo'),
+                    onTap: () => showProfilePhotoSheet(context),
+                    child: Stack(clipBehavior: Clip.none, children: [
+                      TitanAvatar(
+                        userId: user?.id,
+                        name: user?.name.isNotEmpty == true ? user!.name : 'Titan',
+                        size: 64,
+                        fill: AppColors.imperialGold,
+                        textColor: Colors.white,
+                      ),
+                      Positioned(
+                        right: -2,
+                        bottom: -2,
+                        child: Container(
+                          padding: const EdgeInsets.all(5),
+                          decoration: BoxDecoration(
+                              color: AppColors.pureWhite, shape: BoxShape.circle, border: Border.all(color: AppColors.birch)),
+                          child: Icon(Icons.photo_camera_outlined, size: 13, color: AppColors.ink2),
+                        ),
+                      ),
+                    ]),
+                  ),
                 ),
                 const SizedBox(width: 14),
                 Expanded(
@@ -213,7 +244,12 @@ onTap: () {
                   ),
                 ),
               ],
+              const SizedBox(height: AppSpacing.md),
+              _friendsCard(),
               _group('Account', [
+                if (user != null)
+                  _row(Icons.badge_outlined, 'My public profile', subtitle: 'What other members see about you',
+                      onTap: () => _open(UserProfileScreen(userId: user.id))),
                 if (monetized)
                   _row(Icons.workspace_premium_outlined, 'Plans & top-ups', value: planName,
                       onTap: () => _open(const SubscribeScreen())),
@@ -236,7 +272,7 @@ onTap: () {
                 }),
               ]),
               _group('More', [
-                _row(Icons.forum_outlined, 'Titans Room', subtitle: 'Chat, support tickets & wishlist',
+                _row(Icons.forum_outlined, 'Titans Room', subtitle: 'Room, friends chat & wishlist',
                     badge: _tag('LIVE', color: AppColors.bull, fill: AppColors.bullLight),
                     onTap: () => _open(const ChatScreen())),
                 _row(Icons.notifications_outlined, 'Notifications',
@@ -244,6 +280,8 @@ onTap: () {
                     onTap: () => _open(const NotificationsScreen())),
                 _row(Icons.settings_outlined, 'Settings', subtitle: 'Theme, currency, markets, alerts, account, legal',
                     onTap: () => _open(const SettingsScreen())),
+                _row(Icons.confirmation_number_outlined, 'Support tickets', subtitle: 'Ask for help and see our replies',
+                    onTap: () => _open(const SupportTicketsScreen())),
                 _row(Icons.bug_report_outlined, 'Report a problem', subtitle: 'Tell us what went wrong, with a screenshot if you like',
                     onTap: () {
                   ChurnTelemetryService.instance.recordButtonTap('profile_report_problem_row');
@@ -272,6 +310,45 @@ onTap: () {
               ),
             ],
           ),
+        ),
+      ),
+    );
+  }
+
+  /// Friends sits above every group, with the number of people waiting for an answer.
+  Widget _friendsCard() {
+    final friends = _friends?.friends ?? 0, requests = _friends?.requests ?? 0;
+    return Material(
+      color: AppColors.goldPale,
+      shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(AppRadius.md), side: BorderSide(color: AppColors.goldBorder)),
+      child: InkWell(
+        key: const Key('profile_friends'),
+        onTap: () {
+          ChurnTelemetryService.instance.recordButtonTap('profile_friends_card');
+          _open(const FriendsScreen());
+        },
+        borderRadius: BorderRadius.circular(AppRadius.md),
+        child: Padding(
+          padding: const EdgeInsets.all(14),
+          child: Row(children: [
+            Icon(Icons.group_rounded, size: 26, color: AppColors.goldMid),
+            const SizedBox(width: AppSpacing.md),
+            Expanded(
+              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Text('Friends', style: AppText.bodyBold),
+                Text(
+                    requests > 0
+                        ? '$requests friend ${requests == 1 ? 'request' : 'requests'} waiting'
+                        : friends > 0
+                            ? '$friends ${friends == 1 ? 'friend' : 'friends'} · add more'
+                            : 'Add friends, compare ranks and chat',
+                    style: AppText.bodySmall),
+              ]),
+            ),
+            if (requests > 0) ...[Badge(label: Text('$requests')), const SizedBox(width: AppSpacing.sm)],
+            Icon(Icons.chevron_right_rounded, size: 20, color: AppColors.goldMid),
+          ]),
         ),
       ),
     );

@@ -1,6 +1,7 @@
 import 'dart:async' show unawaited;
 
 import 'package:flutter/material.dart';
+import 'package:google_fonts/google_fonts.dart';
 import 'package:flutter/foundation.dart' show defaultTargetPlatform, kIsWeb;
 import 'package:provider/provider.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
@@ -35,6 +36,9 @@ import 'core/whats_new.dart';
 Future<void> main() async {
   ChurnTelemetryService.processStart = DateTime.now();
   WidgetsFlutterBinding.ensureInitialized();
+  // Every font ships in assets/fonts. Downloading them failed on weak networks
+  // and filed an error each time (Sentry TRADING-TITANS-A).
+  GoogleFonts.config.allowRuntimeFetching = false;
   await skipWhatsNewOnFreshInstall(); // First: it looks for empty preferences.
   await Supabase.initialize(
     url: supabaseUrl,

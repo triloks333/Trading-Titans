@@ -739,17 +739,20 @@ class MarketService {
     return [];
   }
 
+  /// Price points over [range]. With [interval] (e.g. `15m`) both are honoured
+  /// exactly; without it the server picks bars to suit the range, daily for crypto.
   static Future<List<Map<String, dynamic>>> getHistory(
     String symbol,
     String market,
-    String range,
-  ) async {
+    String range, {
+    String? interval,
+  }) async {
     final normSym = normalizeSymbol(symbol, market);
     try {
       final response = await http
           .get(
             Uri.parse(
-              '$_functionsBase/market-history?symbol=${Uri.encodeQueryComponent(normSym)}&market=${Uri.encodeQueryComponent(market)}&range=${Uri.encodeQueryComponent(range)}',
+              '$_functionsBase/market-history?symbol=${Uri.encodeQueryComponent(normSym)}&market=${Uri.encodeQueryComponent(market)}&range=${Uri.encodeQueryComponent(range)}${interval == null ? '' : '&interval=${Uri.encodeQueryComponent(interval)}&strict=1'}',
             ),
             headers: _headers,
           )
@@ -987,32 +990,6 @@ class MarketService {
         close: arr[4].toDouble(),
       );
     }).toList();
-  }
-
-  static Future<Map<String, dynamic>?> simulateWhatIf(
-    String symbol,
-    String market,
-    double amount,
-    int years,
-  ) async {
-    try {
-      final response = await http
-          .post(
-            Uri.parse('$_functionsBase/whatif'),
-            headers: _headers,
-            body: jsonEncode({
-              'symbol': symbol,
-              'market': market,
-              'amount': amount,
-              'years_ago': years,
-            }),
-          )
-          .timeout(_timeout);
-      if (response.statusCode == 200) {
-        return jsonDecode(response.body);
-      }
-    } catch (_) {}
-    return null;
   }
 
   static Future<Map<String, dynamic>?> getOptionChain(

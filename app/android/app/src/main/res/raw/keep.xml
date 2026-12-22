@@ -2,4 +2,4 @@
 <!-- Notification sounds are looked up by name at run time, so the release build
      sees no reference to them and would strip them out as unused. -->
 <resources xmlns:tools="http://schemas.android.com/tools"
-    tools:keep="@raw/order_executed,@raw/order_pending,@raw/order_failed,@raw/price_alert,@raw/risk_alert,@raw/chat,@raw/league,@raw/reward,@raw/news,@raw/broadcast" />
+    tools:keep="@raw/order_executed,@raw/order_pending,@raw/order_failed,@raw/price_alert,@raw/risk_alert,@raw/chat,@raw/friends_chat,@raw/league,@raw/reward,@raw/news,@raw/broadcast,@raw/lib_*" />

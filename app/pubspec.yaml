@@ -16,7 +16,7 @@ publish_to: "none" # Remove this line if you wish to publish to pub.dev
 # https://developer.apple.com/library/archive/documentation/General/Reference/InfoPlistKeyReference/Articles/CoreFoundationKeys.html
 # In Windows, build-name is used as the major, minor, and patch parts
 # of the product and file versions while build-number is used as the build suffix.
-version: 2.1.4+74
+version: 2.1.5+75
 
 environment:
   sdk: ^3.10.8
@@ -49,6 +49,7 @@ dependencies:
   url_launcher: ^6.3.2
   webview_flutter: ^4.10.0
   image_picker: ^1.2.2
+  image: ^4.8.0
   flutter_svg: ^2.0.10
   package_info_plus: ^10.1.0
   sign_in_with_apple: ^6.1.4
@@ -66,6 +67,10 @@ dependencies:
   razorpay_flutter: ^1.4.7
   # Google Play's in-app update. 5.x needs Flutter 3.44.
   in_app_update: ^4.2.5
+  # Voice messages in Friends chat. record 7.x and audioplayers 6.8+ need Flutter 3.44.
+  record: ^6.2.1
+  audioplayers: ^6.7.1
+  path_provider: ^2.1.5
 
 dev_dependencies:
   flutter_test:
@@ -106,6 +111,9 @@ flutter:
     - assets/logo/
     - assets/images/
     - assets/whats_new/
+    # IBM Plex, so text never waits for a download. google_fonts finds these by
+    # file name (Family-Weight.ttf), so keep the names as they are.
+    - assets/fonts/
     # Our own chart, built from the `chart/` package by `npm run build:app`. One
     # self-contained file on purpose: it has to draw with no network.
     - assets/chart.html

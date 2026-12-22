@@ -14,17 +14,22 @@ import '../../services/app_flags_service.dart';
 import '../../services/auth_service.dart';
 import '../../services/chat_service.dart';
 import '../../services/currency_service.dart';
+import '../../services/notification_sounds.dart';
 import '../../services/plan_service.dart';
 import '../../services/supabase_service.dart';
 import '../../services/theme_service.dart';
 import '../../services/tour_service.dart';
 import '../../widgets/auth_kit.dart';
 import '../../widgets/legal_sheet.dart';
+import '../../widgets/profile_photo_sheet.dart';
+import '../../widgets/titan_avatar.dart';
 import 'chat_screen.dart';
 import 'convert_account_screen.dart';
 import 'glossary_screen.dart';
+import 'notification_sounds_screen.dart';
 import 'notifications_screen.dart';
 import 'subscribe_screen.dart';
+import 'support_tickets_screen.dart';
 import 'watchlist_screen.dart';
 
 /// Market keys for preferences, in display order.
@@ -180,6 +185,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
   int? _watchlists;
   bool? _chatMuted;
   Map<String, bool>? _prefs;
+  bool _canPickSounds = false;
 
   /// The four push switches: key, label, description, icon.
   static const _switches = [
@@ -215,6 +221,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
       if (mounted) setState(() => _prefs = p);
     }).catchError((_) {
       if (mounted) setState(() => _prefs = const {'price': true, 'orders': true, 'league': true, 'news': true});
+    });
+    NotificationSounds.instance.supported().then((ok) {
+      if (mounted) setState(() => _canPickSounds = ok);
     });
     ChatService.isChatMuted().then((m) {
       if (mounted) setState(() => _chatMuted = m);
@@ -295,6 +304,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
                           onChanged: _prefs == null ? null : (v) => _setPref(key, v),
                         )),
                   ),
+                if (_canPickSounds)
+                  _item(Icons.music_note_outlined, 'Notification sounds',
+                      sub: 'Our sounds, or a song from your phone', onTap: () => _push(const NotificationSoundsScreen())),
                 _item(Icons.notifications_none_rounded, 'Notification inbox',
                     sub: 'Switched-off types still land here', onTap: () => _push(const NotificationsScreen())),
                 _item(Icons.chat_bubble_outline_rounded, 'Titans Room chat',
@@ -304,6 +316,11 @@ class _SettingsScreenState extends State<SettingsScreen> {
               ]),
               _caption('Account'),
               _group([
+                if (auth.user != null)
+                  _item(Icons.photo_camera_outlined, 'Profile photo',
+                      sub: 'Shown on leaderboards and in chat',
+                      trailing: TitanAvatar(userId: auth.user!.id, name: auth.user!.name, size: 32),
+                      onTap: () => showProfilePhotoSheet(context)),
                 _item(Icons.mail_outline_rounded, 'Email',
                     sub: auth.isGuest ? 'Guest account' : email,
                     chevron: false,
@@ -351,12 +368,12 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   GestureDetector(
                     onTap: () {
                       ChurnTelemetryService.instance.recordButtonTap('profile_open_support_tickets_row_btn');
-                      _push(const ChatScreen(initialTab: 1));
+                      _push(const SupportTicketsScreen());
                     },
                     child: Text.rich(
                       TextSpan(style: AppFonts.sans(size: 11, color: AppColors.ink4), children: [
-                        const TextSpan(text: 'Need help? Use Tickets in '),
-                        TextSpan(text: 'Titans Room', style: TextStyle(color: AppColors.goldMid)),
+                        const TextSpan(text: 'Need help? Open '),
+                        TextSpan(text: 'Support tickets', style: TextStyle(color: AppColors.goldMid)),
                         const TextSpan(text: '.'),
                       ]),
                       textAlign: TextAlign.center,
@@ -736,7 +753,7 @@ class _DeleteAccountDialogState extends State<DeleteAccountDialog> {
           ),
           const SizedBox(height: 10),
           // Offers help without standing in the way of deletion.
-          Text('Leaving because something broke? Support Tickets in Titans Room reach us directly.',
+          Text('Leaving because something broke? Support tickets in your Profile reach us directly.',
               style: AppFonts.sans(size: 12, color: AppColors.ink3)),
           const SizedBox(height: 14),
           Text.rich(TextSpan(style: AppFonts.sans(size: 12, color: AppColors.ink3), children: [

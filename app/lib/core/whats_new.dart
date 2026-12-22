@@ -32,6 +32,26 @@ class WhatsNewRelease {
 /// describes the version that is actually installed and works offline.
 const whatsNewReleases = <WhatsNewRelease>[
   WhatsNewRelease(
+    version: '2.1.5',
+    date: 'December 22, 2026',
+    headline: 'Add friends and chat with them',
+    summary: 'Friends have their own chat and their own leaderboard. Find them from the top of your Profile.',
+    image: 'assets/whats_new/2.1.5.webp',
+    improved: [
+      'Friends chat: drag to reply, send voice messages and photos, and react',
+      'Tag @friends in Titans Room, and see how you rank among your friends',
+      'Add your photo, and tap anyone to see their trading profile',
+      'From December 28, the Titans Cup winner gets their Cup profit added to their virtual wallet',
+      'Choose the sound of each alert: 41 new sounds, or up to 10 seconds of your own song',
+      'What If is rebuilt, now with US, European and Pakistani stocks',
+      'Autopsy grades your open trades from S to F, and Analytics counts them too',
+    ],
+    fixed: [
+      'What If no longer fails on popular stocks or uses up your free try on the example',
+      'Text keeps its proper font when your connection is weak',
+    ],
+  ),
+  WhatsNewRelease(
     version: '2.1.4',
     date: 'December 22, 2026',
     headline: 'US stocks are coming to the Titans Cup',

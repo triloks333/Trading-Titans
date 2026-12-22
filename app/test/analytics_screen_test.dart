@@ -74,7 +74,7 @@ void main() {
     await tester.pumpWidget(MaterialApp(theme: AppTheme.darkTheme, home: AnalyticsScreen(orders: _orders)));
     await tester.pumpAndSettle();
 
-    for (final t in ['Win rate', 'Profit factor', 'Trades', 'Avg win', 'Avg loss', 'Max drawdown', 'EQUITY CURVE · REALISED', 'P&L BY MARKET']) {
+    for (final t in ['Win rate', 'Profit factor', 'Trades', 'Avg win', 'Avg loss', 'Max drawdown', 'EQUITY CURVE · REALISED', 'P&L BY MARKET · BOOKED', 'CLOSED TRADES · BOOKED']) {
       expect(find.text(t), findsOneWidget, reason: t);
     }
     expect(find.text('50%'), findsOneWidget);
@@ -86,6 +86,8 @@ void main() {
 
     final card = find.text('Your edge is working'); // avg win 25 beats avg loss 7.5
     await tester.scrollUntilVisible(card, 120, scrollable: find.byType(Scrollable).first);
+    await tester.ensureVisible(card);
+    await tester.pump();
     await tester.tap(card);
     for (var i = 0; i < 6; i++) {
       await tester.pump(const Duration(milliseconds: 200));
