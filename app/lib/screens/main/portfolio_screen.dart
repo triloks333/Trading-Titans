@@ -494,7 +494,7 @@ class _PortfolioScreenState extends State<PortfolioScreen> {
       context,
       text: r.text,
       actionLabel: r.action == null ? null : r.actionLabel,
-      destination: r.action == null ? null : (_) => r.action == 'autopsy' ? const AutopsyScreen() : const SubscribeScreen(),
+      destination: r.action == null ? null : (_) => r.action == 'autopsy' ? const AutopsyScreen(showClosed: true) : const SubscribeScreen(),
     );
   }
 
