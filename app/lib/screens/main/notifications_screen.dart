@@ -46,7 +46,7 @@ Map<String, dynamic>? parseActionData(Object? raw) {
 /// Keep in step with `kAdminCtaDestinations` in admin_reward_screen.dart, which is
 /// what an admin actually picks from.
 const Set<String> kNotificationCtaRoutes = {
-  'plans', 'topup', 'subscribe', 'wallet', 'league', 'leaderboard',
+  'plans', 'topup', 'subscribe', 'wallet', 'league', 'leaderboard', 'compete',
   'feature', 'wishlist', 'portfolio', 'orders', 'referral',
   'trade', 'notifications', 'chat', 'blog', 'coach', 'following',
 };
@@ -133,6 +133,7 @@ NoticeKind noticeKindOf(Map<String, dynamic> n) {
   switch (normalizedRoute(data)) {
     case 'league':
     case 'leaderboard':
+    case 'compete':
       return NoticeKind.league;
     case 'blog':
       return NoticeKind.news;
@@ -582,6 +583,7 @@ Future<void> openNotificationCta(
       return;
     case 'league':
     case 'leaderboard':
+    case 'compete': // what the scheduled Titans Cup pushes send
       NavTabService.goToTab(NavTabService.league);
       Navigator.of(context).popUntil((r) => r.isFirst);
       return;
