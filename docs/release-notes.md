@@ -28,7 +28,7 @@ Also in this version: items 1 to 9 of the 22 Dec list. Orders wait until they fi
 
 The update popup is gone: Home shows an optional Update button that downloads through Google Play and restarts the app, then a What's New screen opens once.
 
-Notification sounds: ten original sounds, built by `scripts/sounds/make_notification_sounds.py` into `res/raw`. The server half (migration `20261222120000_push_token_channel_set.sql`, then the `push-notification` function) must be live before this build goes out: until then chat alerts on a new install have no channel of their own.
+Notification sounds: ten original sounds, built by `scripts/sounds/make_notification_sounds.py` into `res/raw`. The server half (migration `20261222120000_push_token_channel_set.sql`, then the `push-notification` function) has been live since 22 Dec. Before publishing, check the bundle has the ten sounds in `res/raw`, and hear a few on a phone.
 
 ### Play Store "What's new" (paste this)
 
