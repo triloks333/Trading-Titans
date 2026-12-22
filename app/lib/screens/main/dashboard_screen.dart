@@ -663,8 +663,8 @@ class _DashboardScreenState extends State<DashboardScreen> {
                 const SizedBox(width: AppSpacing.md),
                 Expanded(
                   child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                    Text('Add your email to keep your progress', style: AppText.bodyBold),
-                    Text('Guest accounts are lost if you uninstall. Make yours permanent and get ₹1,100.', style: AppText.bodySmall),
+                    Text('Add your email to join the Titans Cup', style: AppText.bodyBold),
+                    Text('It also keeps your progress if you uninstall, and you get ₹1,100.', style: AppText.bodySmall),
                   ]),
                 ),
                 Icon(Icons.chevron_right_rounded, color: AppColors.ink4),

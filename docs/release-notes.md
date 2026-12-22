@@ -13,14 +13,14 @@ entry here, at the top, before arming.
 
 ## 2.1.3 (versionCode 73)
 
-Built on 2.1.2 (72). Fix: the order screen no longer crashes when you trade an option or future you already hold (commit f3b2cec, health thread). Day 6 of the 100-ideas plan: empty screens get one action (idea 7: Watchlist "Find stocks", Notifications "Explore markets", What-If search "Clear search"), and a Home card asks guests to add an email (idea 9). Minimum version stays 2.0.9.
+Built on 2.1.2 (72). Fix: the order screen no longer crashes when you trade an option or future you already hold (commit f3b2cec, health thread). Day 6 of the 100-ideas plan: empty screens get one action (idea 7: Watchlist "Find stocks", Notifications "Explore markets", What-If search "Clear search"), and a Home card asks guests to add an email, with the Titans Cup as the reason (idea 9). Minimum version stays 2.0.9.
 
 ### Play Store "What's new" (paste this)
 
 ```
 • Fixed a crash when trading an option or future you already hold
 • Empty screens now point you to your next step
-• Guests can keep their progress by adding an email from Home
+• Guests can add an email from Home to join the Titans Cup and keep their progress
 • Small fixes and improvements
 ```
 
