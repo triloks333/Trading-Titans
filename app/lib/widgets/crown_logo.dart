@@ -1,6 +1,10 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 
+/// Shows the Christmas logo in place of the normal one. Temporary, until
+/// 28 December 2026. Set to false to bring the normal logo back.
+const bool kChristmasLogo = true;
+
 class CrownLogo extends StatelessWidget {
   final double size;
   final bool withRing;
@@ -9,6 +13,14 @@ class CrownLogo extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    if (kChristmasLogo) {
+      return Image.asset(
+        'assets/logo/logo_christmas.png',
+        width: size,
+        height: size,
+        filterQuality: FilterQuality.medium,
+      );
+    }
     if (withRing) {
       return Container(
         width: size,

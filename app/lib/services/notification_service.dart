@@ -129,8 +129,10 @@ class NotificationService {
   Future<void> _initLocalNotifications() async {
     if (_isLocalInitialized) return;
 
+    // Not the launcher icon: that is adaptive, and an adaptive icon in the status
+    // bar crashes the system UI on Android 8.0.
     const AndroidInitializationSettings initializationSettingsAndroid =
-        AndroidInitializationSettings('@mipmap/ic_launcher');
+        AndroidInitializationSettings('@drawable/ic_notification');
 
     const DarwinInitializationSettings initializationSettingsDarwin =
         DarwinInitializationSettings(

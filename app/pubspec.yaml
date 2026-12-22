@@ -78,10 +78,16 @@ dev_dependencies:
   # rules and activating additional ones.
   flutter_lints: ^6.0.0
 
+# Android wears the Christmas logo until 28 December 2026; iOS keeps the normal one.
+# How to go back, or move to the next logo: branding/README.md
 flutter_launcher_icons:
   android: true
-  ios: true
+  ios: false
   image_path: "assets/logo/logo.png"
+  image_path_android: "branding/christmas/logo.png"
+  adaptive_icon_background: "#291B12"
+  adaptive_icon_foreground: "branding/christmas/icon_foreground.png"
+  adaptive_icon_foreground_inset: 0
   remove_alpha_ios: true
 
 # For information on the generic Dart part of this file, see the
