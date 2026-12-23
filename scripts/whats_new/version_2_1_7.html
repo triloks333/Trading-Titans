@@ -1,6 +1,6 @@
 <!doctype html>
-<!-- The What's New clip for 2.1.6: one short scene for each big change, each with a
-     caption. make_clip.js calls render(seconds) for every frame, so the clip is exact
+<!-- The What's New clip for 2.1.7: one short scene for each change in it, then the ones
+     from 2.1.6, each with a caption. make_clip.js calls render(seconds) for every frame, so the clip is exact
      and can be remade. To make the next one, change SCENES and what they draw.
 
      Sizes are the app's own (dark palette) in dp, times --s. Scenes change with a quick
@@ -34,7 +34,7 @@
   .body { font-size: calc(14.5 * var(--s)); line-height: 1.35; white-space: nowrap }
   #caption { position: absolute; left: 0; right: 0; top: 0; height: 104px; text-align: center; font-weight: 600; font-size: 44px; line-height: 104px }
   #panel { position: absolute; left: 140px; right: 140px; top: 104px; bottom: 28px; background: #090D13;
-    border: 2px solid #2A4F92; border-radius: 36px; overflow: hidden }
+    border: 2px solid #2A4F92; border-radius: 36px; overflow: hidden; isolation: isolate }
   .screen { position: absolute; inset: 0; background: #090D13; display: flex; flex-direction: column }
   .head { height: calc(30 * var(--s)); padding: calc(8 * var(--s)) calc(16 * var(--s)) 0; display: flex; align-items: center; gap: calc(5 * var(--s));
     font-weight: 600; font-size: calc(11 * var(--s)); color: var(--ink4); --fs: 13 } .head i { color: var(--accent) }
@@ -44,7 +44,7 @@
   .who { font-weight: 600; font-size: calc(15.5 * var(--s)); line-height: 1.35 }
   .last { font-size: calc(13 * var(--s)); line-height: 1.35; color: var(--ink3); white-space: nowrap }
   .side { margin-left: auto; text-align: right; font-size: calc(11 * var(--s)); color: var(--ink4) }
-  .badge { margin: calc(4 * var(--s)) 0 0 auto; width: calc(18 * var(--s)); height: calc(18 * var(--s)); border-radius: 50%; background: var(--action); color: #fff;
+  .badge { flex: none; margin: calc(4 * var(--s)) 0 0 auto; width: calc(18 * var(--s)); height: calc(18 * var(--s)); border-radius: 50%; background: var(--action); color: #fff;
     display: grid; place-items: center; font-weight: 600 }
   .bar { height: calc(54 * var(--s)); flex: none; background: var(--card); border-bottom: 2px solid var(--line); display: flex; align-items: center; gap: calc(10 * var(--s)); padding: 0 calc(14 * var(--s)); z-index: 2 }
   .bar .pic { width: calc(36 * var(--s)); height: calc(36 * var(--s)) } .bar > i { color: var(--ink3); --fs: 22 }
@@ -82,13 +82,67 @@
   #photos { justify-content: center; padding: 0 calc(16 * var(--s)); gap: calc(6 * var(--s)) }
   #photos .avatar { position: relative; width: calc(44 * var(--s)) } #photos .avatar > * { position: absolute; width: calc(36 * var(--s)); height: calc(36 * var(--s)) }
   #photos .avatar svg { width: 100% } #photos span { border-radius: 50%; background: var(--card2); color: var(--ink3); display: grid; place-items: center; font-weight: 600; font-size: calc(14 * var(--s)) }
-  #more { display: grid; grid-template-columns: 1fr 1fr; gap: calc(12 * var(--s)); padding: calc(16 * var(--s)) }
-  .tile { background: var(--card); border: 2px solid var(--line); border-radius: calc(14 * var(--s)); padding: calc(12 * var(--s)) calc(14 * var(--s)); display: flex; flex-direction: column;
-    justify-content: center; gap: calc(8 * var(--s)); font-weight: 600; font-size: calc(15 * var(--s)); line-height: 1.3; --fs: 30 }
-  .tile i { color: #F2B544 }
+  #alerts { flex-direction: row } #alerts > div { flex: 1; min-width: 0; position: relative; overflow: hidden }
+  #alerts .row { gap: calc(10 * var(--s)); padding: 0 calc(12 * var(--s)) }
+  #alerts > div:first-child { flex: 0 0 47%; border-right: 2px solid var(--line) }
+  #opened { position: absolute; inset: 0; background: #090D13 } #opened .msg { padding: calc(12 * var(--s)) calc(12 * var(--s)) 0 }
+  .alert { position: absolute; left: calc(12 * var(--s)); right: calc(12 * var(--s)); height: calc(56 * var(--s)); border-radius: calc(16 * var(--s)); background: var(--card2);
+    display: flex; align-items: center; gap: calc(10 * var(--s)); padding: 0 calc(12 * var(--s)); --fs: 20 }
+  .alert > i { width: calc(34 * var(--s)); height: calc(34 * var(--s)); border-radius: calc(9 * var(--s)); background: #2B2213; color: #F2B544; display: grid; place-items: center; flex: none }
+  .alert .who { font-size: calc(13.5 * var(--s)); white-space: nowrap } .alert .last { font-size: calc(12.5 * var(--s)) }
+  .stock { margin: 0 calc(16 * var(--s)) calc(8 * var(--s)); padding: calc(7 * var(--s)) calc(14 * var(--s)); background: var(--card); border: 2px solid var(--line); border-radius: calc(12 * var(--s));
+    display: flex; justify-content: space-between; font: 600 calc(14 * var(--s))/1.35 Mono } .stock small { display: block; font-weight: 400; font-size: calc(12 * var(--s)); color: var(--ink4) }
+  .stock div + div { text-align: right } .stock .up { color: #22B45E }
+  .total { padding: calc(10 * var(--s)) calc(16 * var(--s)); font-weight: 600; font-size: calc(20 * var(--s)); line-height: 1.3 } .total small { display: block; font-size: calc(12 * var(--s)); color: var(--ink4) }
+  #flash { position: absolute; inset: 0; background: #fff }
+  #popup { position: absolute; left: calc(20 * var(--s)); right: calc(20 * var(--s)); top: calc(12 * var(--s)); height: calc(138 * var(--s)); background: var(--card); border: 2px solid var(--line);
+    border-radius: calc(18 * var(--s)); box-shadow: 0 12px 40px #000a; display: flex; gap: calc(14 * var(--s)); padding: calc(13 * var(--s)) }
+  .thumb { width: calc(112 * var(--s)); height: calc(68 * var(--s)); align-self: center; border: 2px solid var(--line); border-radius: calc(8 * var(--s)); overflow: hidden; flex: none; position: relative; background: #090D13 }
+  .thumb > div { position: absolute; left: 0; top: 0; width: 996px; transform: scale(.268); transform-origin: 0 0 }
+  #popup > div:last-child { flex: 1; min-width: 0; position: relative } #popup .who { font-size: calc(16 * var(--s)) }
+  #popup .close { position: absolute; right: 0; top: calc(2 * var(--s)); --fs: 18; color: var(--ink3) }
+  .btns { display: flex; gap: calc(8 * var(--s)); position: absolute; left: 0; right: 0; bottom: 0; --fs: 17 }
+  .btn { flex: 1; height: calc(44 * var(--s)); border-radius: calc(12 * var(--s)); border: 2px solid var(--line); display: flex; align-items: center; justify-content: center; gap: calc(7 * var(--s));
+    font-weight: 600; font-size: calc(13.5 * var(--s)); white-space: nowrap } .btn.main { background: var(--action); border-color: var(--action); color: #fff }
+  #sheet { position: absolute; inset: 0; background: var(--card); padding-top: calc(8 * var(--s)) } #sheet .row { height: calc(54 * var(--s)) }
+  #sheet .pic { width: calc(40 * var(--s)); height: calc(40 * var(--s)) }
+  .box { margin-left: auto; width: calc(20 * var(--s)); height: calc(20 * var(--s)); border-radius: calc(4 * var(--s)); border: 4px solid var(--ink5); color: #fff; --fs: 17; display: grid; place-items: center }
+  #sheet .btn { position: absolute; left: calc(16 * var(--s)); right: calc(16 * var(--s)); bottom: calc(14 * var(--s)); font-size: calc(15 * var(--s)) }
 </style>
 <div id="caption"></div>
 <div id="panel">
+  <div class="screen" id="alerts">
+    <div>
+      <div class="head">Groups</div>
+      <div class="row" id="unread"><div class="pic gang"><i>groups</i></div><div><div class="who">Nifty Gang</div><div class="last" style="color:var(--ink2);font-weight:600">Ravi: I am in 🔥</div></div><div class="badge" style="margin-top:0;font-size:calc(11*var(--s))">2</div></div>
+      <div class="head">Friends</div>
+      <div class="row"><div class="pic" data-p="meera"></div><div><div class="who">Meera</div><div class="last">See you at open</div></div></div>
+      <div id="opened"><div class="bar"><i>back</i><div class="pic gang"><i>groups</i></div><div class="who">Nifty Gang</div></div>
+        <div class="msg"><div class="bubble"><div class="name">Asha</div><div class="body">Titans Cup today?</div></div></div>
+        <div class="msg"><div class="bubble"><div class="name">Ravi</div><div class="body">I am in 🔥</div></div></div></div>
+    </div>
+    <div>
+      <div class="head">Phone notifications</div>
+      <div class="alert"><i>forum</i><div><div class="who">Ravi · Nifty Gang</div><div class="last">I am in 🔥</div></div></div>
+      <div class="alert"><i>forum</i><div><div class="who">Asha · Nifty Gang</div><div class="last">Titans Cup today?</div></div></div>
+      <div class="alert"><i>bell</i><div><div class="who">Price alert</div><div class="last">TCS is above your price</div></div></div>
+    </div>
+  </div>
+  <div class="screen" id="shot">
+    <div id="folio"><div class="total"><small>Portfolio</small>₹10,48,260</div>
+      <div class="stock"><div>RELIANCE<small>20 shares</small></div><div>₹30,140<small class="up">+3.2%</small></div></div>
+      <div class="stock"><div>TCS<small>10 shares</small></div><div>₹41,250<small class="up">+1.8%</small></div></div>
+      <div class="stock"><div>HDFCBANK<small>30 shares</small></div><div>₹52,380<small class="up">+2.4%</small></div></div></div>
+    <div id="flash"></div>
+    <div id="popup"><div class="thumb"><div></div></div><div><div class="who">Share this screenshot?</div><i class="close">close</i><div class="last">To a chat or another app</div>
+      <div class="btns"><div class="btn main" id="tochat"><i>forum</i>Titans chat</div><div class="btn"><i>share</i>Other apps</div></div></div></div>
+    <div id="sheet">
+      <div class="row"><div class="pic gang"><i>forum</i></div><div><div class="who">Titans Room</div><div class="last">Everyone in the app can see it</div></div><div class="box"></div></div>
+      <div class="row"><div class="pic gang"><i>groups</i></div><div><div class="who">Nifty Gang</div><div class="last">8 people</div></div><div class="box" id="b1"><i>check</i></div></div>
+      <div class="row"><div class="pic" data-p="asha"></div><div class="who">Asha</div><div class="box" id="b2"><i>check</i></div></div>
+      <div class="btn main" id="sendshot"></div>
+    </div>
+  </div>
   <div class="screen" id="home">
     <div class="head"><i>pin</i>Groups</div>
     <div class="row" id="g"><div class="pic gang"><i>groups</i></div><div><div class="who">Nifty Gang</div><div class="last"></div></div><div class="side"><div class="t">09:12</div><div class="badge">1</div></div></div>
@@ -123,22 +177,19 @@
     <div class="msg me"><div class="bubble"><div class="body">Closed it early, small profit</div></div></div>
     <div class="msg"><div class="avatar"><span>R</span><div data-p="ravi"></div></div><div class="bubble"><div class="name">Ravi</div><div class="body">Nice one 👏</div></div></div>
   </div>
-  <div class="screen" id="more">
-    <div class="tile"><i>bell</i>Pick a sound for every alert</div><div class="tile"><i>globe</i>What If with US and Europe stocks</div>
-    <div class="tile"><i>chart</i>Your open trades graded S to F</div><div class="tile"><i>trophy</i>A prize for the Titans Cup winner</div>
-  </div>
 </div>
 <div id="touch"></div>
 <script>
 const ICON = ICONS_PLACEHOLDER;
 const SCENES = [
-  { id: 'home', for: 4.2, caption: 'Private chats, with groups on top' },
-  { id: 'chat', for: 6.4, caption: 'Tag one friend or @everyone' },
-  { id: 'rules', for: 3.6, caption: 'Chat rules keep it friendly' },
-  { id: 'edit', for: 4.8, caption: 'Edit photo, name, bio, phone and email' },
-  { id: 'crop', for: 3.8, caption: 'Zoom out to fit your whole photo' },
-  { id: 'photos', for: 3.2, caption: 'Friends’ photos now show in chats' },
-  { id: 'more', for: 4.2, caption: 'More you may have missed' },
+  { id: 'alerts', for: 3.7, caption: 'Read a chat and its notifications clear' },
+  { id: 'shot', for: 5, caption: 'Take a screenshot, share it right away' },
+  { id: 'home', for: 3.9, caption: 'Private chats, with groups on top' },
+  { id: 'chat', for: 5.3, caption: 'Tag one friend or @everyone' },
+  { id: 'rules', for: 2.6, caption: 'Chat rules keep it friendly' },
+  { id: 'edit', for: 4.2, caption: 'Edit photo, name, bio, phone and email' },
+  { id: 'crop', for: 3.1, caption: 'Zoom out to fit your whole photo' },
+  { id: 'photos', for: 2.4, caption: 'Friends’ photos now show in chats' },
 ];
 const LOOP = SCENES.reduce((n, s) => n + s.for, 0);
 const $ = (q, el = document) => el.querySelector(q);
@@ -158,6 +209,7 @@ const people = { asha: face('#FDC572', '#DFA27C', '#2A1B18', '#2457A8', true), r
   meera: face('#C9ABE8', '#F0C3A0', '#5B3423', '#28835A', true) };
 for (const el of document.querySelectorAll('[data-p]')) el.innerHTML = people[el.dataset.p];
 for (const el of document.querySelectorAll('i')) el.textContent = ICON[el.textContent] ?? el.textContent;
+$('.thumb > div').innerHTML = $('#folio').innerHTML;
 
 const bubble = (who, name, body) => `<div class="msg"><div class="avatar">${people[who]}</div><div class="bubble"><div class="name">${name}</div><div class="body">${body}</div></div></div>`;
 const slots = [
@@ -171,6 +223,30 @@ const press = (q, t, when) => { $(q).style.scale = 1 - .06 * Math.sin(Math.PI * 
 
 // Each draws its scene `t` seconds in, and returns where the finger is: [from, to, x, y].
 const draw = {
+  alerts(t) {
+    $('#unread').style.background = `rgba(91,155,255,${.14 * p(t, 1.25, 1.35)})`;
+    $('#opened').style.opacity = p(t, 1.45, 1.65);
+    const gone = [p(t, 1.95, 2.25), p(t, 2.1, 2.4)], up = 64 * 2 * inOut(p(t, 2.35, 2.7));
+    document.querySelectorAll('.alert').forEach((el, i) => {
+      el.style.top = `calc(${38 + 64 * i - (i === 2 ? up : 0)} * var(--s))`;
+      if (i < 2) { el.style.opacity = 1 - gone[i]; el.style.translate = `${160 * gone[i] ** 2}px 0`; }
+    });
+    return [.9, 1.45, ...at('#unread')];
+  },
+  shot(t) {
+    $('#flash').style.opacity = t < .6 ? 0 : t < .7 ? .75 : t < .8 ? .3 : 0; // In steps: every changed frame costs file size.
+    const a = out(p(t, .95, 1.25));
+    $('#popup').style.translate = `0 ${-400 * (1 - a)}px`;
+    $('#popup').style.visibility = a ? '' : 'hidden';
+    press('#tochat', t, 2.4);
+    $('#sheet').style.opacity = p(t, 2.65, 2.85);
+    const picked = [t >= 3.25, t >= 3.7];
+    picked.forEach((on, i) => { const b = $('#b' + (i + 1)); b.style.cssText = on ? 'background:var(--action);border-color:var(--action)' : ''; $('i', b).style.visibility = on ? '' : 'hidden'; });
+    $('#sendshot').textContent = picked[1] ? 'Send to 2 chats' : picked[0] ? 'Send to Nifty Gang' : 'Send';
+    $('#sendshot').style.opacity = picked[0] ? 1 : .5;
+    press('#sendshot', t, 4.4);
+    return t < 2.8 ? [2.1, 2.55, ...at('#tochat')] : t < 3.5 ? [3, 3.3, ...at('#b1')] : t < 4 ? [3.55, 3.8, ...at('#b2')] : [4.15, 4.6, ...at('#sendshot')];
+  },
   home(t) {
     for (const [q, when, before, after] of [['#g', .8, 'Ravi: See you at open', 'Asha: Who is up for the Titans Cup?'], ['#a', 1.9, 'Good luck today!', 'Did you hold till close?']]) {
       const fresh = t >= when;
@@ -227,12 +303,6 @@ const draw = {
   },
   photos(t) {
     document.querySelectorAll('#photos .avatar div').forEach((el, i) => { el.style.scale = pop(p(t, 1 + i * .45, 1.35 + i * .45)); });
-  },
-  more(t) {
-    document.querySelectorAll('.tile').forEach((el, i) => {
-      const a = p(t, .25 + i * .4, .6 + i * .4);
-      el.style.opacity = a; el.style.scale = .9 + .1 * out(a);
-    });
   },
 };
 const FADE = .27;
