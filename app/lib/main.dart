@@ -14,6 +14,7 @@ import 'services/theme_service.dart';
 import 'screens/auth/welcome_screen.dart';
 import 'screens/main/main_navigation.dart';
 import 'screens/auth/reset_password_screen.dart';
+import 'widgets/screenshot_share.dart';
 import 'widgets/update_dialogs.dart';
 import 'widgets/upgrade_sheet.dart';
 import 'widgets/web_page.dart';
@@ -240,7 +241,7 @@ class TradingTitansApp extends StatelessWidget {
                   ChurnTelemetryService.instance.recordScrollNotification(n);
                   return false;
                 },
-                child: webShell(child),
+                child: ScreenshotShare(enabled: hasAppChrome, child: webShell(child)),
               ),
             ),
             home: AppLifecycleGate(child: homeWidget),
