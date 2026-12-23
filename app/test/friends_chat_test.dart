@@ -3,6 +3,8 @@
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:http/http.dart' as http;
@@ -434,6 +436,42 @@ void main() {
     await tester.tap(find.widgetWithText(ListTile, '@friends'));
     await tester.pump();
     expect(find.text('@friends '), findsOneWidget);
+    await close(tester);
+  });
+
+  testWidgets('opening a chat, or coming back to the Room, clears its alerts from the tray', (tester) async {
+    AndroidFlutterLocalNotificationsPlugin.registerWith();
+    const plugin = MethodChannel('dexterous.com/flutter/local_notifications');
+    final messenger = tester.binding.defaultBinaryMessenger;
+    final tray = <String>{};
+    messenger.setMockMethodCallHandler(plugin, (call) async {
+      if (call.method == 'getActiveNotifications') {
+        return [for (final t in tray) {'id': 0, 'tag': t}];
+      }
+      if (call.method == 'cancel') tray.remove(call.arguments['tag']);
+      return call.method == 'getNotificationChannels' ? <Object>[] : true;
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(plugin, null));
+
+    tray.addAll(['friends_chat:c-gang:m1', 'friends_chat:c-asha:m2', 'titans_room:m3']);
+    await show(tester, const FriendChatScreen(chat: FriendChat(id: 'c-gang', name: 'Nifty Gang', isGroup: true)));
+    expect(tray, {'friends_chat:c-asha:m2', 'titans_room:m3'});
+    await close(tester);
+
+    await show(tester, const ChatScreen());
+    expect(tray, {'friends_chat:c-asha:m2'});
+    // Arrived while the app was in the background.
+    for (final s in [AppLifecycleState.inactive, AppLifecycleState.hidden, AppLifecycleState.paused]) {
+      tester.binding.handleAppLifecycleStateChanged(s);
+    }
+    tray.add('titans_room:m4');
+    for (final s in [AppLifecycleState.hidden, AppLifecycleState.inactive, AppLifecycleState.resumed]) {
+      tester.binding.handleAppLifecycleStateChanged(s);
+    }
+    await settle(tester);
+    // Supabase starts this when the app comes back.
+    Supabase.instance.client.auth.stopAutoRefresh();
+    expect(tray, {'friends_chat:c-asha:m2'});
     await close(tester);
   });
 

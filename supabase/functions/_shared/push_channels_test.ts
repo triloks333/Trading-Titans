@@ -1,5 +1,5 @@
 import { assertEquals } from "https://deno.land/std@0.177.0/testing/asserts.ts";
-import { channelFor } from "./push_channels.ts";
+import { channelFor, chatAlertTag } from "./push_channels.ts";
 
 Deno.test("builds up to 2.1.2 get exactly the channels they had", () => {
   const had: Record<string, [string, string]> = {
@@ -60,4 +60,13 @@ Deno.test("friends chat has its own channel from set 3, and stays with chat befo
   for (const t of ["order", "league", "news", "risk_alert", "wallet", null]) {
     assertEquals(channelFor(t, 3), channelFor(t, 2), String(t));
   }
+});
+
+Deno.test("a chat alert's tag names its chat, and other alerts have none", () => {
+  assertEquals(chatAlertTag("chat", { tag: "friends_chat", chat_id: "c1", message_id: "m1" }), "friends_chat:c1:m1");
+  assertEquals(chatAlertTag("chat", { tag: "friends_chat", message_id: "m1" }), undefined);
+  assertEquals(chatAlertTag("chat", { tag: "@everyone", message_id: "m1" }), "titans_room:m1");
+  assertEquals(chatAlertTag("chat", { message_id: "m1" }), "titans_room:m1");
+  assertEquals(chatAlertTag("chat", null), undefined);
+  assertEquals(chatAlertTag("user_report", { message_id: "m1" }), undefined);
 });

@@ -1,7 +1,7 @@
 import { serve } from "https://deno.land/std@0.177.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { prefKeyFor } from "../_shared/notification_prefs.ts";
-import { channelFor } from "../_shared/push_channels.ts";
+import { channelFor, chatAlertTag } from "../_shared/push_channels.ts";
 
 // Generic FCM push sender. Called by the `notifications` AFTER INSERT trigger
 // (via pg_net) so EVERY in-app notification, from any source (edge functions,
@@ -87,9 +87,9 @@ serve(async (req) => {
 
   // FCM data values must be strings, and an empty key is worse than an absent one
   // (the client would read '' as a route and reject it, losing the fallback). Only
-  // these four keys are forwarded — no reason to ship a whole row to the handset.
+  // these keys are forwarded — no reason to ship a whole row to the handset.
   const pushData: Record<string, string> = {};
-  for (const key of ["cta_route", "cta_url", "symbol", "market", "message_id", "author_name", "author_id", "tag", "is_everyone", "action_route"]) {
+  for (const key of ["cta_route", "cta_url", "symbol", "market", "message_id", "chat_id", "author_name", "author_id", "tag", "is_everyone", "action_route"]) {
     const raw = actionData?.[key];
     if (raw === null || raw === undefined) continue;
     const value = String(raw).trim();
@@ -99,13 +99,14 @@ serve(async (req) => {
   // select("*"), not the columns by name: naming channel_set or sound_channels before its
   // migration has run would fail the query and stop every push.
   const { data: tokens } = await supabase.from("push_tokens").select("*").eq("user_id", userId).eq("is_active", true);
+  const tag = chatAlertTag(actionType, actionData);
   let pushed = 0;
   for (const t of (tokens ?? [])) {
     const { channel, type } = channelFor(actionType, t.channel_set, t.sound_channels, actionData?.tag);
     try {
       const res = await fetch(`https://fcm.googleapis.com/v1/projects/${sa.project_id}/messages:send`, {
         method: "POST", headers: { Authorization: `Bearer ${accessToken}`, "Content-Type": "application/json" },
-        body: JSON.stringify({ message: { token: t.token, notification: { title, body: msg }, data: { ...pushData, type }, android: { priority: "HIGH", notification: { channel_id: channel } }, apns: { payload: { aps: { sound: "default" } } } } }),
+        body: JSON.stringify({ message: { token: t.token, notification: { title, body: msg }, data: { ...pushData, type }, android: { priority: "HIGH", notification: { channel_id: channel, tag } }, apns: { payload: { aps: { sound: "default" } } } } }),
       });
       if (res.status === 400 || res.status === 403 || res.status === 404) {
         await supabase.from("push_tokens").update({ is_active: false }).eq("token", t.token);
