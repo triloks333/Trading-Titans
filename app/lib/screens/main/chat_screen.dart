@@ -166,7 +166,10 @@ class _ChatScreenState extends State<ChatScreen> with SingleTickerProviderStateM
     }
   }
 
-  bool get _isGuest => context.read<AuthService>().isGuest;
+  // Reading context after the screen has closed throws, and _load and
+  // _loadPeople ask this after an await. A closed screen loads nothing, so
+  // it answers as a guest would and skips the request.
+  bool get _isGuest => !mounted || context.read<AuthService>().isGuest;
 
   List<ChatMessage> get _displayMessages =>
       _messages
@@ -175,6 +178,8 @@ class _ChatScreenState extends State<ChatScreen> with SingleTickerProviderStateM
 
   Future<void> _load() async {
     final rawMessages = await ChatService.instance.loadRecent();
+    // The person may have left the chat while the messages loaded.
+    if (!mounted) return;
     // A guest cannot post, so their mute state is irrelevant and the lookup is
     // skipped rather than spending a request to learn nothing.
     final muted = _isGuest ? null : await ChatService.instance.myMutedUntil();
