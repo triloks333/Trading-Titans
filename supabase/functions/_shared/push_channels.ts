@@ -27,6 +27,18 @@ export function channelFor(
     : usual;
 }
 
+// The tray tag of a chat alert, so the app can clear a chat's alerts once it is
+// read. One per message, because Android replaces an alert that has the same tag.
+// Must match chatAlertTag() in app/lib/services/notification_service.dart.
+export function chatAlertTag(
+  t: string | null | undefined,
+  data?: Record<string, unknown> | null,
+): string | undefined {
+  if (t !== "chat" || !data?.message_id) return undefined;
+  if (data.tag !== "friends_chat") return `titans_room:${data.message_id}`;
+  return data.chat_id ? `friends_chat:${data.chat_id}:${data.message_id}` : undefined;
+}
+
 function usualChannelFor(
   t: string | null | undefined,
   channelSet?: number | null,

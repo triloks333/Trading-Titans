@@ -15,6 +15,7 @@ import '../../services/auth_service.dart';
 import '../../services/churn_telemetry_service.dart';
 import '../../services/friend_chat_service.dart';
 import '../../services/friends_service.dart';
+import '../../services/notification_service.dart';
 import '../../services/voice_recorder.dart';
 import '../../widgets/app_network_image.dart';
 import '../../widgets/chat_image_viewer.dart';
@@ -307,6 +308,7 @@ class _FriendChatScreenState extends State<FriendChatScreen> with WidgetsBinding
   void _markRead() {
     if (_messages.isNotEmpty && WidgetsBinding.instance.lifecycleState != AppLifecycleState.paused) {
       unawaited(_chat.markRead(_id, _messages.first.createdAt));
+      unawaited(NotificationService.instance.clearFriendChatAlerts(_id, _info.name));
     }
   }
 

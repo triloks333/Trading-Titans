@@ -621,15 +621,13 @@ class NotificationService {
         if (title.isEmpty && body.isEmpty) return;
 
         final category = categoryFromType(data['type']);
+        String? chatId;
         // The server already skips people who muted the chat, so only "is it on
         // screen" is left to check. The list shows new messages itself.
         if (isFriendsChat(data)) {
+          chatId = await FriendChatService.instance.chatIdFor(data);
           final open = FriendChatService.openChatId;
-          if (open == null
-              ? FriendChatService.isListOpen
-              : open == await FriendChatService.instance.chatIdFor(data)) {
-            return;
-          }
+          if (open == null ? FriendChatService.isListOpen : open == chatId) return;
           unawaited(FriendChatService.instance.refreshBadge());
         } else if (category == NotificationCategory.chat) {
           final isEveryone = data['is_everyone'] == 'true' ||
@@ -663,7 +661,7 @@ class NotificationService {
           category: category,
           // Carried through so the tap can route. Without it, a push that landed
           // while the app was open would open nothing when tapped.
-          payload: jsonEncode(data),
+          payload: jsonEncode({...data, 'chat_id': ?chatId}),
         );
       });
 
@@ -856,6 +854,7 @@ class NotificationService {
     final resolved = config!;
     final channelId = _channelIdNow(resolved);
     final choice = _choiceFor(resolved);
+    final tag = isChat(category) ? chatAlertTag(parseActionData(payload)) : null;
 
     final List<AndroidNotificationAction>? chatActions = isChat(category)
         ? const [
@@ -892,6 +891,7 @@ class NotificationService {
       silent: silent,
       ticker: 'ticker',
       actions: chatActions,
+      tag: tag,
     );
 
     final DarwinNotificationDetails iosDetails = DarwinNotificationDetails(
@@ -930,6 +930,7 @@ class NotificationService {
         silent: silent,
         ticker: 'ticker',
         actions: chatActions,
+        tag: tag,
       );
       final DarwinNotificationDetails fallbackIos = DarwinNotificationDetails(
         presentAlert: true,
@@ -955,6 +956,62 @@ class NotificationService {
       usedFallbackCategory: usedFallbackCategory,
       error: error,
     );
+  }
+
+  /// Names the chat a tray alert belongs to, so reading that chat can clear it.
+  /// One per message, because Android replaces an alert that has the same tag.
+  /// Alerts drawn while the app is closed get theirs from `chatAlertTag()` in
+  /// `_shared/push_channels.ts`; the two must match.
+  @visibleForTesting
+  static String? chatAlertTag(Map<String, dynamic>? data) {
+    final message = data?['message_id'], chat = data?['chat_id'];
+    if (message is! String || message.isEmpty) return null;
+    if (!isFriendsChat(data)) return '$_roomTag$message';
+    return chat is String && chat.isNotEmpty ? '$_friendsTag$chat:$message' : null;
+  }
+
+  static const _friendsTag = 'friends_chat:';
+  static const _roomTag = 'titans_room:';
+
+  /// Clears a friend's or group's alerts from the tray, once its messages have
+  /// been read. Other chats' and other kinds of alerts stay. An alert without a
+  /// tag is matched by its title, which ends in the group's name or is the
+  /// friend's.
+  Future<void> clearFriendChatAlerts(String chatId, String name) async {
+    final channel = _categoryConfig[NotificationCategory.friendsChat]!;
+    await _clearAlerts((n) {
+      final tag = n.tag ?? '';
+      if (tag.startsWith(_friendsTag)) return tag.startsWith('$_friendsTag$chatId:');
+      final data = parseActionData(n.payload);
+      if (data?['chat_id'] != null) return data!['chat_id'] == chatId;
+      final title = n.title ?? '';
+      return n.channelId == _channelIdNow(channel) && (title == name || title.endsWith(' · $name'));
+    });
+  }
+
+  /// Clears every Titans Room alert from the tray.
+  Future<void> clearRoomAlerts() async {
+    final room = _categoryConfig[NotificationCategory.chat]!;
+    await _clearAlerts((n) {
+      final tag = n.tag ?? '';
+      if (tag.startsWith(_friendsTag) || isFriendsChat(n.payload)) return false;
+      return tag.startsWith(_roomTag) ||
+          parseActionData(n.payload)?['type'] == room.type ||
+          {_channelIdNow(room), room.androidChannelId, _oldChatChannelId}.contains(n.channelId);
+    });
+  }
+
+  Future<void> _clearAlerts(bool Function(ActiveNotification n) belongs) async {
+    try {
+      await _initLocalNotifications();
+      for (final n in await _notificationsPlugin.getActiveNotifications()) {
+        // iOS gives no id for an alert it drew itself, so those cannot be cleared here.
+        final id = n.id;
+        if (id != null && belongs(n)) await _notificationsPlugin.cancel(id: id, tag: n.tag);
+      }
+    } catch (e) {
+      debugPrint('Could not clear read alerts: $e');
+    }
   }
 
   /// The Android channel [category] has until someone picks another sound for it.
