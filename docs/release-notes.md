@@ -30,6 +30,24 @@ matters for people on 2.1.2 and older, whose installed app shows the blocking po
 
 ---
 
+## 2.1.6 (versionCode 76)
+
+Built on 2.1.5 (75). One-to-one friend chats, groups pinned on top, tagging and chat rules (PR #72); Edit profile, zoom out in the photo crop and photos in chats (PR #71); a clip in What's New (PR #69); a repeated sell never opens a short position (PR #70, server only). Every server part is live since 23 Dec. No new permissions. The public bio belongs under "Other user-generated content" in the Data safety form. Optional update: leave the popup unarmed and the minimum version at 2.0.9.
+
+### Play Store "What's new" (paste this)
+
+```
+• Private chats: every friend now has a separate chat, just between you two
+• Groups: make one with the friends you pick. Groups stay pinned on top
+• Tag anyone in a group with @
+• Edit profile: change your name, bio, phone number and email
+• Zoom out as well as in when you set your photo
+• Profile photos now show in chats
+• Chat rules: messages with abusive words are not sent
+```
+
+---
+
 ## 2.1.5 (versionCode 75)
 
 Built on 2.1.4 (74). Friends, friends chat, @friends and the Friends leaderboard (PR #66); profile photos and public profiles (PR #63); Titans Cup winner's prize from the Cup starting Mon 28 Dec, and a daily 3-trade reminder (PR #60); a sound for each alert (PR #64, Android only); What If rebuilt (PR #65); open trades in Autopsy and Analytics (PR #62); fonts ship inside the app (PR #61). Every server part is live since 22 Dec. Adds the microphone permission for voice messages, so the Data safety form must list messages, photos and voice recordings. Optional update: leave the popup unarmed and the minimum version at 2.0.9.

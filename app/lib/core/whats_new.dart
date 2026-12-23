@@ -38,6 +38,23 @@ class WhatsNewRelease {
 /// describes the version that is actually installed and works offline.
 const whatsNewReleases = <WhatsNewRelease>[
   WhatsNewRelease(
+    version: '2.1.6',
+    date: 'December 23, 2026',
+    headline: 'Private chats and groups with friends',
+    summary: 'Every friend now has a separate chat that only you two can see. Make groups too: they stay pinned on top.',
+    image: 'assets/whats_new/2.1.6.webp',
+    clip: 'assets/whats_new/2.1.6-clip.webp',
+    improved: [
+      'Tag anyone in a group with @, or use @everyone',
+      'Edit profile: change your name, bio, phone number and email in one place',
+      'Zoom out as well as in when you set your profile photo',
+      'Chat rules for friends chats, groups and Titans Room: messages with abusive words are not sent',
+    ],
+    fixed: [
+      'Profile photos now show in friends chats and Titans Room',
+    ],
+  ),
+  WhatsNewRelease(
     version: '2.1.5',
     date: 'December 22, 2026',
     headline: 'Add friends and chat with them',
