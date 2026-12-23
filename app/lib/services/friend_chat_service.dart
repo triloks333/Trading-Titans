@@ -3,6 +3,8 @@ import 'dart:async';
 import 'package:flutter/foundation.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
+import 'chat_archive.dart';
+import 'chat_saver.dart';
 import 'chat_service.dart' show ChatMessage, ChatService;
 import 'friends_service.dart';
 
@@ -41,6 +43,7 @@ class FriendMessage {
     this.friendCount = 0,
     this.isBroadcast = false,
     this.mentions = const [],
+    this.onlyOnPhone = false,
   });
 
   final String id;
@@ -76,6 +79,9 @@ class FriendMessage {
 
   /// Who was tagged. On a system line: who was added, removed or made admin.
   final List<({String id, String name})> mentions;
+
+  /// Too old for the server, which keeps 30 days; shown from this phone's copy.
+  final bool onlyOnPhone;
 
   bool get isImage => kind == 'image';
   bool get isVoice => kind == 'voice';
@@ -145,6 +151,7 @@ class FriendMessage {
         friendCount: (row['friend_count'] as num?)?.toInt() ?? 0,
         isBroadcast: row['is_broadcast'] == true,
         mentions: _people(row['mentions']),
+        onlyOnPhone: row[ChatArchive.onlyOnPhone] == true,
       );
 
   static List<({String id, String name})> _people(Object? raw) =>
@@ -275,8 +282,32 @@ class FriendChatService {
       [for (final r in (raw as List? ?? const [])) Map<String, dynamic>.from(r as Map)];
 
   /// Groups first, then friends, newest first.
-  Future<List<FriendChat>> chats() async =>
-      [for (final r in _rows(await _rpc('my_friend_chats'))) FriendChat.fromRow(r)];
+  /// [previews] also looks up the last line of a quiet chat in this phone's copy.
+  Future<List<FriendChat>> chats({bool previews = false}) async => [
+        for (final r in await chatRows())
+          FriendChat.fromRow(previews && r['last_id'] == null ? {...r, ...await _savedLast('${r['id']}')} : r),
+      ];
+
+  Future<List<ChatRow>> chatRows() async => _rows(await _rpc('my_friend_chats'));
+
+  /// The preview of a chat that has been quiet for so long that only this phone
+  /// has its last message.
+  Future<ChatRow> _savedLast(String chatId) async {
+    final uid = _uid;
+    final m = uid == null ? null : await ChatArchive.instance.newest(uid, chatId);
+    return m == null
+        ? const {}
+        : {
+            'last_id': m['id'],
+            'last_kind': m['kind'],
+            'last_body': m['body'],
+            'last_at': m['created_at'],
+            'last_deleted': m['is_deleted'],
+            'last_user_id': m['user_id'],
+            'last_author_name': m['author_name'],
+            'last_mentions': m['mentions'],
+          };
+  }
 
   /// Null when I am not in it any more.
   Future<FriendChat?> chat(String id) async => (await chats()).where((c) => c.id == id).firstOrNull;
@@ -304,19 +335,54 @@ class FriendChatService {
     return null;
   }
 
-  /// Newest first.
-  Future<List<FriendMessage>> feed(String chatId, {DateTime? before}) async => [
-        for (final r in _rows(await _rpc('friend_chat_feed', {
-          'p_chat': chatId,
-          'p_before': ?before?.toUtc().toIso8601String(),
-          'p_limit': pageSize,
-        })))
-          FriendMessage.fromRow(r),
-      ];
+  String? get _uid => _db.auth.currentUser?.id;
+
+  /// One page straight from the server, newest first.
+  Future<List<ChatRow>> rows(String chatId, {DateTime? before}) async => _rows(await _rpc('friend_chat_feed', {
+        'p_chat': chatId,
+        'p_before': ?before?.toUtc().toIso8601String(),
+        'p_limit': pageSize,
+      }));
+
+  /// Puts what the server sent into this phone's copy.
+  Future<List<ChatRow>> _save(String? uid, String chatId, List<ChatRow> rows) async {
+    if (uid == null) return rows;
+    final saved = await ChatArchive.instance.save(uid, chatId, rows);
+    ChatSaver.instance.mediaSoon(uid, saved);
+    return saved;
+  }
+
+  /// The newest messages, newest first.
+  Future<List<FriendMessage>> feed(String chatId) async {
+    final uid = _uid;
+    return [for (final r in await _save(uid, chatId, await rows(chatId))) FriendMessage.fromRow(r)];
+  }
+
+  /// One page, newest first: from the server, then from this phone's copy once the
+  /// server has nothing older.
+  Future<({List<FriendMessage> messages, bool more})> page(String chatId, {DateTime? before}) async {
+    final uid = _uid;
+    var found = await _save(uid, chatId, await rows(chatId, before: before));
+    var more = found.length == pageSize;
+    if (!more && uid != null) {
+      final end = DateTime.tryParse('${found.lastOrNull?['created_at']}') ?? before ?? DateTime.now();
+      final saved = await ChatArchive.instance.older(uid, chatId, before: end, limit: pageSize);
+      more = saved.length == pageSize;
+      found = [...found, ...saved];
+    }
+    return (messages: [for (final r in found) FriendMessage.fromRow(r)], more: more);
+  }
+
+  /// Drops a message only this phone still has.
+  Future<void> forget(String chatId, String id) async {
+    final uid = _uid;
+    if (uid != null) await ChatArchive.instance.forget(uid, chatId, id);
+  }
 
   /// Null when it is gone, or not for this chat.
   Future<FriendMessage?> fetchOne(String chatId, String id) async {
-    final rows = _rows(await _rpc('friend_chat_feed', {'p_chat': chatId, 'p_id': id}));
+    final uid = _uid;
+    final rows = await _save(uid, chatId, _rows(await _rpc('friend_chat_feed', {'p_chat': chatId, 'p_id': id})));
     return rows.isEmpty ? null : FriendMessage.fromRow(rows.first);
   }
 
@@ -408,8 +474,15 @@ class FriendChatService {
 
   final Map<String, (DateTime, Future<String?>)> _urls = {};
 
-  /// A signed link that works for an hour. Kept, so scrolling does not ask again.
-  Future<String?> mediaUrl(String path) {
+  /// The copy on this phone, or a signed link that works for an hour.
+  Future<String?> mediaUrl(String path) async {
+    final uid = _uid;
+    final saved = uid == null ? null : await ChatArchive.instance.mediaFile(uid, bucket, path);
+    return saved == null ? _signedUrl(path) : '$saved';
+  }
+
+  /// Kept, so scrolling does not ask again.
+  Future<String?> _signedUrl(String path) {
     final known = _urls[path];
     if (known != null && DateTime.now().difference(known.$1) < const Duration(minutes: 50)) return known.$2;
     final url = _db.storage.from(bucket).createSignedUrl(path, 3600).then<String?>((u) => u).catchError((Object e) {

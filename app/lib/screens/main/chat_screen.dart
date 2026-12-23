@@ -14,6 +14,7 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 import '../../core/theme.dart';
 import '../../services/churn_telemetry_service.dart';
 import '../../services/auth_service.dart';
+import '../../services/chat_archive.dart';
 import '../../services/chat_service.dart';
 import '../../services/friend_chat_service.dart';
 import '../../services/friends_service.dart';
@@ -60,6 +61,8 @@ class _ChatScreenState extends State<ChatScreen> with SingleTickerProviderStateM
   ChatMessage? _replyingTo;
   RealtimeChannel? _channel;
   bool _loading = true;
+  bool _loadingOlder = false;
+  bool _noMore = false;
   bool _sending = false;
   DateTime? _mutedUntil;
 
@@ -84,6 +87,7 @@ class _ChatScreenState extends State<ChatScreen> with SingleTickerProviderStateM
     FriendsService.instance.changes.addListener(_loadPeople);
     _loadPeople();
     _controller.addListener(_onTextChanged);
+    _scroll.addListener(_onScroll);
     _initDeletedForMe();
     _checkMuteStatus();
     _load();
@@ -152,14 +156,15 @@ class _ChatScreenState extends State<ChatScreen> with SingleTickerProviderStateM
     }
   }
 
-  Future<void> _deleteForMe(String messageId) async {
-    final nextSet = Set<String>.from(_deletedForMeIds)..add(messageId);
+  Future<void> _deleteForMe(ChatMessage message) async {
+    final nextSet = Set<String>.from(_deletedForMeIds)..add(message.id);
     setState(() {
       _deletedForMeIds = nextSet;
     });
     try {
       final prefs = await SharedPreferences.getInstance();
       await prefs.setStringList(_deletedForMePrefsKey, nextSet.toList());
+      if (message.onlyOnPhone) await ChatService.instance.forget(message.id);
       _tell('Message hidden for you.');
     } catch (e) {
       debugPrint('Failed to persist deleted-for-me: $e');
@@ -174,18 +179,27 @@ class _ChatScreenState extends State<ChatScreen> with SingleTickerProviderStateM
           .toList();
 
   Future<void> _load() async {
-    final rawMessages = await ChatService.instance.loadRecent();
+    final page = await ChatService.instance.page();
     // A guest cannot post, so their mute state is irrelevant and the lookup is
     // skipped rather than spending a request to learn nothing.
     final muted = _isGuest ? null : await ChatService.instance.myMutedUntil();
     if (!mounted) return;
     // Coming back without a connection keeps what is on screen.
-    if (rawMessages.isEmpty && _messages.isNotEmpty) return;
+    if (page == null && _messages.isNotEmpty) return;
 
     // Ordered newest-first so ListView.builder(reverse: true) places offset 0.0
     // natively at the bottom without jumping or layout glitches.
+    final newest = page?.messages ?? const <ChatMessage>[];
+    final oldest = newest.lastOrNull?.createdAt;
     setState(() {
-      _messages = rawMessages.reversed.toList();
+      _messages = [
+        ...newest,
+        // What was already scrolled to stays.
+        if (oldest != null && page!.more)
+          for (final m in _messages)
+            if (m.createdAt.isBefore(oldest)) m,
+      ];
+      _noMore = page?.more == false;
       _mutedUntil = muted;
       _loading = false;
     });
@@ -207,6 +221,24 @@ class _ChatScreenState extends State<ChatScreen> with SingleTickerProviderStateM
           _messages = [updated, ..._messages];
         }
       });
+    });
+  }
+
+  void _onScroll() {
+    if (_scroll.hasClients && _scroll.position.extentAfter < 400) _loadOlder();
+  }
+
+  Future<void> _loadOlder() async {
+    if (_loadingOlder || _noMore || _messages.isEmpty) return;
+    _loadingOlder = true;
+    final page = await ChatService.instance.page(before: _messages.last.createdAt);
+    _loadingOlder = false;
+    // Scrolling again retries.
+    if (page == null || !mounted) return;
+    final known = {for (final m in _messages) m.id};
+    setState(() {
+      _messages = [..._messages, for (final m in page.messages) if (!known.contains(m.id)) m];
+      _noMore = !page.more;
     });
   }
 
@@ -844,6 +876,8 @@ class _ChatScreenState extends State<ChatScreen> with SingleTickerProviderStateM
     final auth = context.read<AuthService>();
     final isAdmin = auth.user?.isAdmin == true;
     final isMine = message.userId == auth.user?.id;
+    // The server no longer has it, so nothing that needs the server can work.
+    final live = !message.onlyOnPhone;
 
     await showModalBottomSheet<void>(
       context: context,
@@ -852,7 +886,7 @@ class _ChatScreenState extends State<ChatScreen> with SingleTickerProviderStateM
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            if (!auth.isGuest && _mutedUntil == null)
+            if (live && !auth.isGuest && _mutedUntil == null)
               ListTile(
                 leading: Icon(Icons.reply_rounded, color: AppColors.goldMid),
                 title: Text('Reply', style: AppFonts.sans(size: 15, color: AppColors.ink)),
@@ -861,7 +895,7 @@ class _ChatScreenState extends State<ChatScreen> with SingleTickerProviderStateM
                   _startReply(message);
                 },
               ),
-            if (isMine && message.kind == 'text')
+            if (live && isMine && message.kind == 'text')
               ListTile(
                 leading:
                     Icon(Icons.edit_outlined, color: AppColors.imperialGold),
@@ -884,10 +918,10 @@ class _ChatScreenState extends State<ChatScreen> with SingleTickerProviderStateM
                       fontSize: 12, color: AppColors.ink4)),
               onTap: () async {
                 Navigator.pop(sheet);
-                await _deleteForMe(message.id);
+                await _deleteForMe(message);
               },
             ),
-            if (!isMine)
+            if (live && !isMine)
               ListTile(
                 leading: Icon(Icons.flag_outlined, color: AppColors.bear),
                 title: Text('Report this message',
@@ -902,7 +936,7 @@ class _ChatScreenState extends State<ChatScreen> with SingleTickerProviderStateM
                 },
               ),
             if (isAdmin) ...[
-              ListTile(
+              if (live) ListTile(
                 leading: Icon(Icons.delete_outline, color: AppColors.bear),
                 title: Text('Delete for everyone',
                     style: AppFonts.sans(size: 15, weight: FontWeight.w500, color: AppColors.bear)),
@@ -1134,31 +1168,13 @@ class _ChatScreenState extends State<ChatScreen> with SingleTickerProviderStateM
                             mainAxisSize: MainAxisSize.min,
                             children: [
                               // In reverse ListView, the preceding header appears above the item
-                              if (isNewDay)
-                                Center(
-                                  child: Container(
-                                    margin: const EdgeInsets.symmetric(
-                                        vertical: AppSpacing.sm),
-                                    padding: const EdgeInsets.symmetric(
-                                        horizontal: 12, vertical: 4),
-                                    decoration: BoxDecoration(
-                                      color: AppColors.birch.withValues(alpha: 0.6),
-                                      borderRadius: BorderRadius.circular(12),
-                                    ),
-                                    child: Text(
-                                      _dateChipLabel(message.createdAt),
-                                      style: GoogleFonts.ibmPlexSans(
-                                        fontSize: 11,
-                                        fontWeight: FontWeight.w600,
-                                        color: AppColors.ink3,
-                                      ),
-                                    ),
-                                  ),
-                                ),
+                              if (isNewDay) _chip(_dateChipLabel(message.createdAt)),
                               SwipeToReply(
-                                onReply: _isGuest || _mutedUntil != null ? null : () => _startReply(message),
+                                onReply: _isGuest || _mutedUntil != null || message.onlyOnPhone ? null : () => _startReply(message),
                                 child: _bubble(message, previous: previous),
                               ),
+                              if (message.onlyOnPhone && (i == 0 || !displayList[i - 1].onlyOnPhone))
+                                _chip(ChatArchive.phoneOnlyNote),
                             ],
                           );
                         },
@@ -1174,6 +1190,18 @@ class _ChatScreenState extends State<ChatScreen> with SingleTickerProviderStateM
       ]),
     );
   }
+
+  Widget _chip(String label) => Container(
+        margin: const EdgeInsets.symmetric(vertical: AppSpacing.sm),
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+        decoration: BoxDecoration(
+          color: AppColors.birch.withValues(alpha: 0.6),
+          borderRadius: BorderRadius.circular(12),
+        ),
+        child: Text(label,
+            textAlign: TextAlign.center,
+            style: AppFonts.sans(size: 11, weight: FontWeight.w600, color: AppColors.ink3)),
+      );
 
   Widget _bubble(ChatMessage message, {ChatMessage? previous}) {
     final auth = context.read<AuthService>();
@@ -1458,10 +1486,14 @@ class _ChatScreenState extends State<ChatScreen> with SingleTickerProviderStateM
       future: ChatService.instance.mediaUrl(path),
       builder: (_, snap) {
         if (snap.data == null) {
-          return const SizedBox(
+          return SizedBox(
             height: 160,
             width: 160,
-            child: Center(child: CircularProgressIndicator(strokeWidth: 2)),
+            child: Center(
+              child: snap.connectionState == ConnectionState.done
+                  ? Icon(Icons.broken_image_outlined, color: AppColors.ink4)
+                  : const CircularProgressIndicator(strokeWidth: 2),
+            ),
           );
         }
         final url = snap.data!;

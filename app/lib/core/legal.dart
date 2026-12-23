@@ -68,7 +68,7 @@ class LegalDoc {
 class LegalDocs {
   LegalDocs._();
 
-  static const String lastUpdated = 'September 2, 2026';
+  static const String lastUpdated = 'December 23, 2026';
 
   /// Version string recorded against a user's acceptance.
   ///
@@ -283,6 +283,10 @@ class LegalDocs {
               'a screenshot, only if you choose to add one. Your name, photo and '
               'bio are visible to other members; your email address and phone '
               'number are not.',
+          'Chats: the messages, photos and voice messages you send in Titans '
+              'Room and to friends, and any report you make about a message. '
+              'Other members can read Titans Room; only the people in a friends '
+              'chat can read it, unless one of them reports a message to us.',
           'Simulated Trading Activity: your virtual orders, holdings, trade '
               'history, simulated profit and loss, watchlists, price alerts, '
               'demo wallet balance, challenge progress and XP.',
@@ -305,7 +309,8 @@ class LegalDocs {
           'No real brokerage or demat account credentials. Trading Titans is '
               'not connected to any broker and cannot place real trades.',
           'No contacts, no precise location, no microphone or camera access '
-              'beyond a photo you deliberately choose to upload.',
+              'beyond a photo you choose to upload or a voice message you choose '
+              'to record.',
           'In-app usage analytics: which screens and buttons you use, your '
               'simulated trades, and app crashes, linked to your account so we can '
               'fix problems and improve the app. No device fingerprinting.',
@@ -377,6 +382,15 @@ class LegalDocs {
               'support; we will remove your user record from our active '
               'databases. Deleting your account removes your simulated '
               'portfolio and history, which cannot be recovered afterwards.',
+          'Our servers hold about the last 30 days of chats. Older messages, '
+              'photos and voice messages are permanently deleted from them and '
+              'stay only on the phones of the people in that chat, saved inside '
+              'the app. We cannot bring them back if you uninstall the app, clear '
+              'its data or lose your phone. A message that was reported to us is '
+              'kept for up to 90 days after the report so we can look into it.',
+          'Deleting a message for everyone, or deleting your account, also '
+              'removes those messages from other phones the next time the app is '
+              'opened there.',
         ],
       ),
       LegalSection(

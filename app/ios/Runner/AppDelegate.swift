@@ -7,11 +7,23 @@ import UIKit
     _ application: UIApplication,
     didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?
   ) -> Bool {
+    keepChatsOutOfBackups()
     GeneratedPluginRegistrant.register(with: self)
     if let messenger = registrar(forPlugin: "TTScreenCapture")?.messenger() {
       watchScreenshots(FlutterMethodChannel(name: "tt/screen_capture", binaryMessenger: messenger))
     }
     return super.application(application, didFinishLaunchingWithOptions: launchOptions)
+  }
+
+  /// Saved chats (lib/services/chat_archive.dart) stay on the phone and never go to iCloud.
+  private func keepChatsOutOfBackups() {
+    let files = FileManager.default
+    guard var chats = files.urls(for: .applicationSupportDirectory, in: .userDomainMask).first?
+      .appendingPathComponent("chat_history", isDirectory: true) else { return }
+    try? files.createDirectory(at: chats, withIntermediateDirectories: true)
+    var values = URLResourceValues()
+    values.isExcludedFromBackup = true
+    try? chats.setResourceValues(values)
   }
 
   /// Tells Dart a screenshot was taken, and copies the screen when it holds a web

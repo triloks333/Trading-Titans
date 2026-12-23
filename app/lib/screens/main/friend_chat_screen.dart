@@ -12,6 +12,7 @@ import 'package:url_launcher/url_launcher.dart';
 
 import '../../core/theme.dart';
 import '../../services/auth_service.dart';
+import '../../services/chat_archive.dart';
 import '../../services/churn_telemetry_service.dart';
 import '../../services/friend_chat_service.dart';
 import '../../services/friends_service.dart';
@@ -184,8 +185,9 @@ class _FriendChatScreenState extends State<FriendChatScreen> with WidgetsBinding
   Future<void> _load() async {
     try {
       final prefs = await SharedPreferences.getInstance();
-      final (info, feed, people) = await (_chat.chat(_id), _chat.feed(_id), _chat.people(_id)).wait;
+      final (info, page, people) = await (_chat.chat(_id), _chat.page(_id), _chat.people(_id)).wait;
       if (!mounted) return;
+      final feed = page.messages;
       setState(() {
         _hidden = (prefs.getStringList(_hiddenKey) ?? const []).toSet();
         if (_loading && (info?.unread ?? 0) > 0) {
@@ -197,11 +199,11 @@ class _FriendChatScreenState extends State<FriendChatScreen> with WidgetsBinding
         final oldest = feed.lastOrNull?.createdAt;
         _messages = [
           ...feed,
-          if (oldest != null && feed.length == FriendChatService.pageSize)
+          if (oldest != null && page.more)
             for (final m in _messages)
               if (m.createdAt.isBefore(oldest)) m,
         ];
-        _noMore = feed.length < FriendChatService.pageSize;
+        _noMore = !page.more;
         _loading = false;
         _error = null;
       });
@@ -227,12 +229,12 @@ class _FriendChatScreenState extends State<FriendChatScreen> with WidgetsBinding
     if (_loadingOlder || _noMore || _messages.isEmpty) return;
     _loadingOlder = true;
     try {
-      final older = await _chat.feed(_id, before: _messages.last.createdAt);
+      final older = await _chat.page(_id, before: _messages.last.createdAt);
       if (!mounted) return;
       final known = {for (final m in _messages) m.id};
       setState(() {
-        _messages = [..._messages, for (final m in older) if (!known.contains(m.id)) m];
-        _noMore = older.length < FriendChatService.pageSize;
+        _messages = [..._messages, for (final m in older.messages) if (!known.contains(m.id)) m];
+        _noMore = !older.more;
       });
     } catch (_) {
       // Scrolling again retries.
@@ -552,6 +554,7 @@ class _FriendChatScreenState extends State<FriendChatScreen> with WidgetsBinding
     setState(() => _hidden = {..._hidden, m.id});
     final prefs = await SharedPreferences.getInstance();
     await prefs.setStringList(_hiddenKey, _hidden.toList());
+    if (m.onlyOnPhone) await _chat.forget(_id, m.id);
   }
 
   Future<void> _report(FriendMessage m) async {
@@ -643,6 +646,8 @@ class _FriendChatScreenState extends State<FriendChatScreen> with WidgetsBinding
   Future<void> _showActions(FriendMessage m) async {
     HapticFeedback.mediumImpact();
     final mine = m.userId == _me;
+    // The server no longer has it, so nothing that needs the server can work.
+    final live = !m.isDeleted && !m.onlyOnPhone;
     final myEmoji = m.reactions.where((r) => r.userId == _me).firstOrNull?.emoji;
     await showModalBottomSheet<void>(
       context: context,
@@ -656,7 +661,7 @@ class _FriendChatScreenState extends State<FriendChatScreen> with WidgetsBinding
         return SafeArea(
           child: SingleChildScrollView(
             child: Column(mainAxisSize: MainAxisSize.min, children: [
-              if (!m.isDeleted)
+              if (live)
                 Padding(
                   padding: const EdgeInsets.symmetric(horizontal: AppSpacing.sm),
                   child: Row(mainAxisAlignment: MainAxisAlignment.spaceEvenly, children: [
@@ -681,21 +686,21 @@ class _FriendChatScreenState extends State<FriendChatScreen> with WidgetsBinding
                       ),
                   ]),
                 ),
-              if (!m.isDeleted) _action(Icons.reply_rounded, 'Reply', then(() => _reply(m))),
+              if (live) _action(Icons.reply_rounded, 'Reply', then(() => _reply(m))),
               if (!m.isDeleted && (m.body ?? '').isNotEmpty)
                 _action(Icons.copy_rounded, 'Copy text', then(() {
                   Clipboard.setData(ClipboardData(text: m.body!));
                   _tell('Copied.');
                 })),
-              if (mine && m.canEdit) _action(Icons.edit_outlined, 'Edit', then(() => _startEditing(m))),
-              if (mine && !m.isDeleted) _action(Icons.info_outline_rounded, 'Who has read this', then(() => _showReads(m))),
+              if (mine && live && m.canEdit) _action(Icons.edit_outlined, 'Edit', then(() => _startEditing(m))),
+              if (mine && live) _action(Icons.info_outline_rounded, 'Who has read this', then(() => _showReads(m))),
               _action(Icons.visibility_off_outlined, 'Delete for me', then(() => _hide(m))),
-              if ((mine || _isGroup && _info.amAdmin && !m.isBroadcast) && !m.isDeleted)
+              if ((mine || _isGroup && _info.amAdmin && !m.isBroadcast) && live)
                 _action(Icons.delete_outline_rounded, 'Delete for everyone', then(() async {
                   if (await _try(() => _chat.delete(m.id))) await _onRemote(m.id);
                 }), danger: true),
               if (!mine) ...[
-                if (!m.isDeleted) _action(Icons.flag_outlined, 'Report', then(() => _report(m)), danger: true),
+                if (live) _action(Icons.flag_outlined, 'Report', then(() => _report(m)), danger: true),
                 _action(Icons.block_rounded, 'Block ${_nameOf(m)}', then(() => _block(m)), danger: true),
               ],
             ]),
@@ -768,7 +773,12 @@ class _FriendChatScreenState extends State<FriendChatScreen> with WidgetsBinding
         },
       );
     }
-    final visible = [for (final m in _messages) if (!_hidden.contains(m.id)) m];
+    final blocked = FriendsService.instance.blockedIds;
+    final visible = [
+      for (final m in _messages)
+        // The server leaves out people I blocked; this phone's copy has to do it here.
+        if (!_hidden.contains(m.id) && !(m.onlyOnPhone && blocked.contains(m.userId))) m,
+    ];
     return Column(children: [
       Expanded(
         child: visible.isEmpty && _outgoing.isEmpty
@@ -924,6 +934,7 @@ class _FriendChatScreenState extends State<FriendChatScreen> with WidgetsBinding
             _chip(m.systemText(_me))
           else
             _bubble(m, firstOfRun: newDay || older.isSystem || older.userId != m.userId, outgoing: o),
+          if (m.onlyOnPhone && (olderAt < 2 || !visible[olderAt - 2].onlyOnPhone)) _chip(ChatArchive.phoneOnlyNote),
         ]);
       },
     );
@@ -1038,7 +1049,7 @@ class _FriendChatScreenState extends State<FriendChatScreen> with WidgetsBinding
     return Padding(
       padding: const EdgeInsets.only(bottom: 6),
       child: SwipeToReply(
-        onReply: outgoing != null || m.isDeleted ? null : () => _reply(m),
+        onReply: outgoing != null || m.isDeleted || m.onlyOnPhone ? null : () => _reply(m),
         child: mine
             ? Align(alignment: Alignment.centerRight, child: bubble)
             : Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
