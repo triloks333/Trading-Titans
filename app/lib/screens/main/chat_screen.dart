@@ -17,6 +17,7 @@ import '../../services/auth_service.dart';
 import '../../services/chat_service.dart';
 import '../../services/friend_chat_service.dart';
 import '../../services/friends_service.dart';
+import '../../services/notification_service.dart';
 import '../../widgets/swipe_to_reply.dart';
 import '../../widgets/app_network_image.dart';
 import '../../widgets/chat_image_viewer.dart';
@@ -72,9 +73,13 @@ class _ChatScreenState extends State<ChatScreen> with SingleTickerProviderStateM
   String? _selectedActionRoute;
   Timer? _mentionDebounce;
 
+  // Realtime misses what arrives while the phone is asleep.
+  late final AppLifecycleListener _lifecycle;
+
   @override
   void initState() {
     super.initState();
+    _lifecycle = AppLifecycleListener(onResume: _load);
     _onTab();
     FriendsService.instance.changes.addListener(_loadPeople);
     _loadPeople();
@@ -86,6 +91,7 @@ class _ChatScreenState extends State<ChatScreen> with SingleTickerProviderStateM
 
   @override
   void dispose() {
+    _lifecycle.dispose();
     ChatService.isChatRoomActive = false;
     FriendsService.instance.changes.removeListener(_loadPeople);
     _tabs.dispose();
@@ -106,7 +112,17 @@ class _ChatScreenState extends State<ChatScreen> with SingleTickerProviderStateM
     final inRoom = _tabs.index == 0;
     if (inRoom != ChatService.isChatRoomActive) {
       ChatService.isChatRoomActive = inRoom;
+      _clearAlerts();
       if (mounted) setState(() {});
+    }
+  }
+
+  /// Once the messages are on screen, their alerts leave the phone's tray.
+  void _clearAlerts() {
+    if (ChatService.isChatRoomActive &&
+        _messages.isNotEmpty &&
+        WidgetsBinding.instance.lifecycleState != AppLifecycleState.paused) {
+      unawaited(NotificationService.instance.clearRoomAlerts());
     }
   }
 
@@ -163,6 +179,8 @@ class _ChatScreenState extends State<ChatScreen> with SingleTickerProviderStateM
     // skipped rather than spending a request to learn nothing.
     final muted = _isGuest ? null : await ChatService.instance.myMutedUntil();
     if (!mounted) return;
+    // Coming back without a connection keeps what is on screen.
+    if (rawMessages.isEmpty && _messages.isNotEmpty) return;
 
     // Ordered newest-first so ListView.builder(reverse: true) places offset 0.0
     // natively at the bottom without jumping or layout glitches.
@@ -171,6 +189,7 @@ class _ChatScreenState extends State<ChatScreen> with SingleTickerProviderStateM
       _mutedUntil = muted;
       _loading = false;
     });
+    _clearAlerts();
 
     _channel ??= ChatService.instance.subscribe((id) async {
       // Check if this is an update to an existing message (e.g. edit)
