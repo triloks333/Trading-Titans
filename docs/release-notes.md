@@ -14,15 +14,18 @@ add the new version at the top of `app/lib/core/whats_new.dart` (headline, summa
 Improved, Fixed, release date, and a 16:9 picture in `app/assets/whats_new/` if
 there is one). A test fails when the pubspec version has no entry.
 
-Every version after 2.1.5 also needs a `clip` (Manav, 22 Dec): 6 to 8 silent seconds of the new feature that repeat
-over the picture. It is an animated WebP, which Flutter plays by itself, so it needs no
-video package, has no sound and cannot interrupt music. Copy
-`scripts/whats_new/friend_chats.html`, draw the new feature, and run
-`node scripts/whats_new/make_clip.js page.html app/assets/whats_new/x.y.z-clip.webp`
-(Playwright, ffmpeg and FLUTTER_ROOT needed; end the name in `.mp4` for a copy to send
-around). Keep the picture: it is what people see while the clip loads, when they have
-animations turned off, or when a phone cannot open the clip. Only the newest entry's
-clip is ever shown, so delete the old file when a new version gets its own.
+Every version after 2.1.5 also needs a `clip` (Manav, 23 Dec) that covers every update
+in that version, not one feature: one short scene with a caption for each, 20 to 30
+seconds in all if needed, silent, repeating over the picture. It is an animated WebP,
+which Flutter plays by itself, so it needs no video package, has no sound and cannot
+interrupt music. Copy `scripts/whats_new/version_2_1_6.html`, change its list of scenes,
+and run `node scripts/whats_new/make_clip.js page.html
+app/assets/whats_new/x.y.z-clip.webp` (Playwright, ffmpeg and FLUTTER_ROOT needed; end
+the name in `.mp4` for a copy to send around). The file must stay under 2 MB: use short
+fades between scenes, because movement across the whole frame is what makes it big. Keep
+the picture: it is what people see while the clip loads, when they have animations
+turned off, or when a phone cannot open the clip. Only the newest entry's clip is ever
+shown, so delete the old file when a new version gets its own.
 
 From 2.1.3 on, an update is optional: Home shows an Update button as soon as Google
 Play has a newer version for that phone, without arming anything. Arming still

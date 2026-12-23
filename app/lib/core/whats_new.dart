@@ -26,8 +26,9 @@ class WhatsNewRelease {
   final String? image;
 
   /// Optional silent clip that plays over [image] and repeats: an animated WebP
-  /// in `assets/whats_new/`, 16:9 and under 1 MB. How to make one:
-  /// docs/release-notes.md. [image] stays required with it, as the backup.
+  /// in `assets/whats_new/`, 16:9 and under 2 MB, that shows every update in
+  /// the version. How to make one: docs/release-notes.md. [image] stays required
+  /// with it, as the backup.
   final String? clip;
   final List<String> improved;
   final List<String> fixed;

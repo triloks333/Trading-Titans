@@ -40,13 +40,13 @@ void main() {
         reason: 'add the new version to lib/core/whats_new.dart');
     expect(whatsNewReleases.first.image, isNotNull, reason: 'show the biggest change, not the crown');
     if (whatsNewReleases.first.version != '2.1.5') {
-      expect(whatsNewReleases.first.clip, isNotNull, reason: 'every version after 2.1.5 shows a clip of its biggest change');
+      expect(whatsNewReleases.first.clip, isNotNull, reason: 'every version after 2.1.5 shows a clip of its updates');
     }
     for (final r in whatsNewReleases) {
       if (r.image != null) expect(File(r.image!).existsSync(), isTrue, reason: r.image);
       if (r.clip != null) {
         expect(r.image, isNotNull, reason: 'a clip needs a picture as its backup');
-        expect(File(r.clip!).lengthSync(), lessThan(1024 * 1024), reason: '${r.clip} makes the app too big');
+        expect(File(r.clip!).lengthSync(), lessThan(2 * 1024 * 1024), reason: '${r.clip} makes the app too big');
       }
     }
   });
