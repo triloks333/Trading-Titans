@@ -39,12 +39,23 @@ class WhatsNewRelease {
 /// describes the version that is actually installed and works offline.
 const whatsNewReleases = <WhatsNewRelease>[
   WhatsNewRelease(
+    version: '2.1.7',
+    date: 'December 23, 2026',
+    headline: 'Take a screenshot, share it right away',
+    summary: 'Send it straight to Titans Room, a group, a friend or another app. Works on Android 14 and newer.',
+    image: 'assets/whats_new/2.1.7.webp',
+    clip: 'assets/whats_new/2.1.7-clip.webp',
+    improved: [
+      'Opening a chat now clears its notifications from your phone',
+      "What's New plays a longer video that covers all the recent updates",
+    ],
+  ),
+  WhatsNewRelease(
     version: '2.1.6',
     date: 'December 23, 2026',
     headline: 'Private chats and groups with friends',
     summary: 'Every friend now has a separate chat that only you two can see. Make groups too: they stay pinned on top.',
     image: 'assets/whats_new/2.1.6.webp',
-    clip: 'assets/whats_new/2.1.6-clip.webp',
     improved: [
       'Tag anyone in a group with @, or use @everyone',
       'Edit profile: change your name, bio, phone number and email in one place',
