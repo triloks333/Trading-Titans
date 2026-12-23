@@ -15,4 +15,7 @@ if [ -f "$m/20261224000020_friends_chat.sql" ]; then
   db -f "$m/20261224000020_friends_chat.sql"
   db -f "$here/friends_chat_test.sql"
 fi
+db -f "$here/pre_chats.sql"
+db -f "$m/20261225000010_friend_chats_and_word_rules.sql"
+db -f "$here/friend_chats_test.sql"
 echo "friends: all checks passed"

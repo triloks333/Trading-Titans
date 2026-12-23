@@ -17,7 +17,7 @@ class FriendReaction {
 /// How far a message of mine has got.
 enum ReadState { sent, readBySome, readByAll }
 
-/// One message in Friends chat, as `friend_feed()` returns it.
+/// One message in a friend or group chat, as `friend_chat_feed()` returns it.
 class FriendMessage {
   const FriendMessage({
     required this.id,
@@ -39,12 +39,14 @@ class FriendMessage {
     this.reactions = const [],
     this.readCount = 0,
     this.friendCount = 0,
+    this.isBroadcast = false,
+    this.mentions = const [],
   });
 
   final String id;
   final String userId;
 
-  /// 'text' | 'image' | 'voice'. A string so a newer kind cannot break parsing.
+  /// 'text' | 'image' | 'voice' | 'system' (a line such as "Asha left"). A string so a newer kind cannot break parsing.
   final String kind;
   final DateTime createdAt;
   final String? body;
@@ -65,12 +67,36 @@ class FriendMessage {
 
   final List<FriendReaction> reactions;
 
-  /// Of the [friendCount] friends who got my message, how many have read it.
+  /// Of the [friendCount] people who got my message, how many have read it.
   final int readCount;
   final int friendCount;
 
+  /// Sent to all of the author's friends, which is how 2.1.5 sent everything.
+  final bool isBroadcast;
+
+  /// Who was tagged. On a system line: who was added, removed or made admin.
+  final List<({String id, String name})> mentions;
+
   bool get isImage => kind == 'image';
   bool get isVoice => kind == 'voice';
+  bool get isSystem => kind == 'system';
+
+  /// "Asha added Ravi", for a system line. [me] reads as "you".
+  String systemText(String? me) {
+    String who(String id, String name) => id == me ? 'you' : name;
+    final by = userId == me ? 'You' : authorName;
+    final people = [for (final p in mentions) who(p.id, p.name)].join(', ');
+    final what = body ?? '';
+    if (what.startsWith('renamed:')) return '$by named the group "${what.substring('renamed:'.length)}"';
+    return switch (what) {
+      'created' => '$by created the group',
+      'added' => '$by added ${people.isEmpty ? 'someone' : people}',
+      'removed' => '$by removed ${people.isEmpty ? 'someone' : people}',
+      'left' => '$by left',
+      'admin' => '$by made ${people.isEmpty ? 'someone' : people} a group admin',
+      _ => 'Update the app to see this',
+    };
+  }
 
   ReadState get readState => readCount <= 0
       ? ReadState.sent
@@ -117,21 +143,105 @@ class FriendMessage {
         ],
         readCount: (row['read_count'] as num?)?.toInt() ?? 0,
         friendCount: (row['friend_count'] as num?)?.toInt() ?? 0,
+        isBroadcast: row['is_broadcast'] == true,
+        mentions: _people(row['mentions']),
+      );
+
+  static List<({String id, String name})> _people(Object? raw) =>
+      [for (final p in (raw as List? ?? const [])) (id: '${(p as Map)['user_id']}', name: _name(p['name']))];
+}
+
+/// A chat on the friends chat page: one friend, or a group.
+class FriendChat {
+  const FriendChat({
+    required this.id,
+    required this.name,
+    this.isGroup = false,
+    this.otherUserId,
+    this.memberCount = 2,
+    this.amAdmin = false,
+    this.mutedUntil,
+    this.unread = 0,
+    this.tagged = false,
+    this.last,
+    this.lastAt,
+  });
+
+  final String id;
+
+  /// The friend's name, or the group's.
+  final String name;
+  final bool isGroup;
+
+  /// The friend, in a one-to-one chat.
+  final String? otherUserId;
+  final int memberCount;
+
+  /// Whether I run this group.
+  final bool amAdmin;
+  final DateTime? mutedUntil;
+  final int unread;
+
+  /// Whether an unread message tags me.
+  final bool tagged;
+
+  /// The newest message, with only what a preview needs.
+  final FriendMessage? last;
+  final DateTime? lastAt;
+
+  bool get isMuted => mutedUntil != null;
+
+  /// The line under the name.
+  String preview(String? me) {
+    final m = last;
+    if (m == null) return isGroup ? '$memberCount people' : 'Say hello';
+    if (m.isSystem) return m.systemText(me);
+    final by = m.userId == me ? 'You: ' : isGroup ? '${m.authorName.split(' ').first}: ' : '';
+    return '$by${m.snippet}';
+  }
+
+  static FriendChat fromRow(Map<String, dynamic> row) => FriendChat(
+        id: '${row['id']}',
+        name: FriendMessage._name(row['name']),
+        isGroup: row['kind'] == 'group',
+        otherUserId: row['other_user_id'] as String?,
+        memberCount: (row['member_count'] as num?)?.toInt() ?? 0,
+        amAdmin: row['am_admin'] == true,
+        mutedUntil: FriendMessage._time(row['muted_until']),
+        unread: (row['unread'] as num?)?.toInt() ?? 0,
+        tagged: row['tagged'] == true,
+        lastAt: FriendMessage._time(row['last_at']),
+        last: row['last_id'] == null
+            ? null
+            : FriendMessage(
+                id: '${row['last_id']}',
+                userId: '${row['last_user_id']}',
+                kind: '${row['last_kind']}',
+                createdAt: FriendMessage._time(row['last_at']) ?? DateTime.now(),
+                body: row['last_body'] as String?,
+                isDeleted: row['last_deleted'] == true,
+                authorName: FriendMessage._name(row['last_author_name']),
+                mentions: FriendMessage._people(row['last_mentions']),
+              ),
       );
 }
 
+/// Someone in a chat.
+typedef ChatPerson = ({String id, String name, String tier, bool isAppAdmin, bool isGroupAdmin});
+
 class FriendChatSummary {
-  const FriendChatSummary({this.friends = 0, this.unread = 0, this.requests = 0, this.mutedUntil});
+  const FriendChatSummary({this.friends = 0, this.unread = 0, this.requests = 0});
   final int friends;
+
+  /// Chats with something new.
   final int unread;
   final int requests;
-  final DateTime? mutedUntil;
 }
 
-/// Friends chat: everyone sees their own messages and their friends' messages.
+/// One-to-one chats with friends, and groups.
 ///
-/// The rules live in the database (`20261224000020_friends_chat.sql`). Failures
-/// come back as [FriendsException] with text written for the user.
+/// The rules live in the database (`20261225000010_friend_chats_and_word_rules.sql`).
+/// Failures come back as [FriendsException] with text written for the user.
 class FriendChatService {
   FriendChatService._();
   static final FriendChatService instance = FriendChatService._();
@@ -141,10 +251,13 @@ class FriendChatService {
   static const Duration maxVoice = Duration(minutes: 5);
   static const List<String> emojis = ['👍', '❤️', '😂', '😮', '😢', '🙏', '🔥', '🚀'];
 
-  /// True while Friends chat is on screen, so its alerts are not shown twice.
-  static bool isOpen = false;
+  /// True while the list of chats is on screen; it shows new messages itself.
+  static bool isListOpen = false;
 
-  /// Unread messages plus waiting friend requests, for badges.
+  /// The chat on screen, so its alerts are not shown twice.
+  static String? openChatId;
+
+  /// Chats with something new plus waiting friend requests, for badges.
   final ValueNotifier<int> badge = ValueNotifier(0);
 
   SupabaseClient get _db => Supabase.instance.client;
@@ -161,30 +274,81 @@ class FriendChatService {
   static List<Map<String, dynamic>> _rows(Object? raw) =>
       [for (final r in (raw as List? ?? const [])) Map<String, dynamic>.from(r as Map)];
 
+  /// Groups first, then friends, newest first.
+  Future<List<FriendChat>> chats() async =>
+      [for (final r in _rows(await _rpc('my_friend_chats'))) FriendChat.fromRow(r)];
+
+  /// Null when I am not in it any more.
+  Future<FriendChat?> chat(String id) async => (await chats()).where((c) => c.id == id).firstOrNull;
+
+  /// The one-to-one chat with a friend.
+  Future<FriendChat?> chatWith(String userId) async =>
+      (await chats()).where((c) => c.otherUserId == userId).firstOrNull;
+
+  /// The chat an alert is about. A push carries the message and its author, not
+  /// the chat.
+  Future<String?> chatIdFor(Map<String, dynamic>? data) async {
+    final known = data?['chat_id'];
+    if (known is String && known.isNotEmpty) return known;
+    final message = data?['message_id'], author = data?['author_id'];
+    try {
+      if (message is String && message.isNotEmpty) {
+        final row = await _db.from('friend_messages').select('chat_id').eq('id', message).maybeSingle();
+        final chat = row?['chat_id'];
+        if (chat is String) return chat;
+      }
+      if (author is String && author.isNotEmpty) return (await chatWith(author))?.id;
+    } catch (e) {
+      debugPrint('FriendChatService.chatIdFor failed: $e');
+    }
+    return null;
+  }
+
   /// Newest first.
-  Future<List<FriendMessage>> feed({DateTime? before}) async => [
-        for (final r in _rows(await _rpc('friend_feed', {
+  Future<List<FriendMessage>> feed(String chatId, {DateTime? before}) async => [
+        for (final r in _rows(await _rpc('friend_chat_feed', {
+          'p_chat': chatId,
           'p_before': ?before?.toUtc().toIso8601String(),
           'p_limit': pageSize,
         })))
           FriendMessage.fromRow(r),
       ];
 
-  /// Null when it is gone, or not for me.
-  Future<FriendMessage?> fetchOne(String id) async {
-    final rows = _rows(await _rpc('friend_feed', {'p_id': id}));
+  /// Null when it is gone, or not for this chat.
+  Future<FriendMessage?> fetchOne(String chatId, String id) async {
+    final rows = _rows(await _rpc('friend_chat_feed', {'p_chat': chatId, 'p_id': id}));
     return rows.isEmpty ? null : FriendMessage.fromRow(rows.first);
   }
 
+  /// Everyone in a chat, me first.
+  Future<List<ChatPerson>> people(String chatId) async => [
+        for (final r in _rows(await _rpc('friend_chat_people', {'p_chat': chatId})))
+          (
+            id: '${r['user_id']}',
+            name: FriendMessage._name(r['name']),
+            tier: r['tier'] as String? ?? 'free',
+            isAppAdmin: r['is_admin'] == true,
+            isGroupAdmin: r['is_group_admin'] == true,
+          ),
+      ];
+
+  // Groups. Only its admins may change one; anyone may leave.
+  Future<String> createGroup(String name, List<String> userIds) async =>
+      '${await _rpc('create_friend_group', {'p_name': name.trim(), 'p_users': userIds})}';
+  Future<void> addToGroup(String chatId, List<String> userIds) =>
+      _rpc('add_to_friend_group', {'p_chat': chatId, 'p_users': userIds});
+  Future<void> renameGroup(String chatId, String name) =>
+      _rpc('rename_friend_group', {'p_chat': chatId, 'p_name': name.trim()});
+  Future<void> makeGroupAdmin(String chatId, String userId) =>
+      _rpc('make_friend_group_admin', {'p_chat': chatId, 'p_user': userId});
+  Future<void> removeFromGroup(String chatId, String userId) =>
+      _rpc('leave_friend_group', {'p_chat': chatId, 'p_user': userId});
+  Future<void> leaveGroup(String chatId) => _rpc('leave_friend_group', {'p_chat': chatId});
+
   Future<FriendChatSummary> summary() async {
-    final row = _rows(await _rpc('friend_chat_summary')).firstOrNull ?? const {};
+    final row = _rows(await _rpc('friend_chats_badge')).firstOrNull ?? const {};
     int n(String key) => (row[key] as num?)?.toInt() ?? 0;
-    final s = FriendChatSummary(
-      friends: n('friends'),
-      unread: n('unread'),
-      requests: n('requests'),
-      mutedUntil: FriendMessage._time(row['muted_until']),
-    );
+    final s = FriendChatSummary(friends: n('friends'), unread: n('unread_chats'), requests: n('requests'));
     badge.value = s.unread + s.requests;
     return s;
   }
@@ -196,21 +360,30 @@ class FriendChatService {
     } catch (_) {}
   }
 
-  Future<String> _send(Map<String, dynamic> params) async => '${await _rpc('send_friend_message', params)}';
+  Future<String> _send(String chatId, Map<String, dynamic> params) async =>
+      '${await _rpc('send_chat_message', {'p_chat': chatId, ...params})}';
 
   /// Each send returns the new message's id.
-  Future<String> sendText(String body, {String? replyToId}) =>
-      _send({'p_kind': 'text', 'p_body': body.trim(), 'p_reply_to': ?replyToId});
+  Future<String> sendText(String chatId, String body, {String? replyToId, List<String> mentions = const []}) =>
+      _send(chatId, {
+        'p_kind': 'text',
+        'p_body': body.trim(),
+        'p_reply_to': ?replyToId,
+        if (mentions.isNotEmpty) 'p_mentions': mentions,
+      });
 
-  Future<String> sendImage(Uint8List bytes, {required String extension, String? caption, String? replyToId}) async =>
-      _send({
+  Future<String> sendImage(String chatId, Uint8List bytes,
+          {required String extension, String? caption, String? replyToId, List<String> mentions = const []}) async =>
+      _send(chatId, {
         'p_kind': 'image',
         'p_media_path': await _upload(bytes, extension),
         'p_body': ?caption,
         'p_reply_to': ?replyToId,
+        if (mentions.isNotEmpty) 'p_mentions': mentions,
       });
 
-  Future<String> sendVoice(Uint8List bytes, {required int durationMs, String? replyToId}) async => _send({
+  Future<String> sendVoice(String chatId, Uint8List bytes, {required int durationMs, String? replyToId}) async =>
+      _send(chatId, {
         'p_kind': 'voice',
         'p_media_path': await _upload(bytes, 'm4a'),
         'p_duration_ms': durationMs.clamp(1, maxVoice.inMilliseconds),
@@ -260,9 +433,9 @@ class FriendChatService {
           (userId: '${r['user_id']}', name: FriendMessage._name(r['name']), read: r['has_read'] == true),
       ];
 
-  Future<void> markRead(DateTime upto) async {
+  Future<void> markRead(String chatId, DateTime upto) async {
     try {
-      await _rpc('mark_friend_chat_read', {'p_upto': upto.toUtc().toIso8601String()});
+      await _rpc('mark_chat_read', {'p_chat': chatId, 'p_upto': upto.toUtc().toIso8601String()});
       await refreshBadge();
     } catch (_) {
       // The next message or visit marks it again.
@@ -271,42 +444,44 @@ class FriendChatService {
 
   DateTime? _typedAt;
 
-  /// Tells friends I'm typing, at most every four seconds.
-  void typing() {
+  /// Tells the chat I'm typing, at most every four seconds.
+  void typing(String chatId) {
     final now = DateTime.now();
     if (_typedAt != null && now.difference(_typedAt!) < const Duration(seconds: 4)) return;
     _typedAt = now;
-    unawaited(_rpc('friend_chat_typing').then((_) {}, onError: (_) {}));
+    unawaited(_rpc('chat_typing', {'p_chat': chatId}).then((_) {}, onError: (_) {}));
   }
 
   /// Null turns alerts back on.
-  Future<DateTime?> mute(Duration? d) async =>
-      FriendMessage._time(await _rpc('mute_friend_chat', {'p_hours': d?.inHours}));
+  Future<DateTime?> mute(String chatId, Duration? d) async =>
+      FriendMessage._time(await _rpc('set_chat_mute', {'p_chat': chatId, 'p_hours': d?.inHours}));
 
-  /// New and changed messages, and friends reading or typing. Row security
-  /// decides what reaches this phone.
-  RealtimeChannel subscribe({
-    required void Function(String messageId) onMessage,
-    required void Function(String userId, DateTime? typingAt) onState,
+  /// New and changed messages in any of my chats, and people reading or typing.
+  /// Row security decides what reaches this phone. A null chat means the message
+  /// was sent to all of its author's friends. [name] keeps two screens apart.
+  RealtimeChannel subscribe(
+    String name, {
+    required void Function(String messageId, String? chatId, String userId) onMessage,
+    required void Function(String chatId, String userId, DateTime? typingAt) onState,
   }) =>
       _db
-          .channel('friends-chat')
+          .channel('friend-chats-$name')
           .onPostgresChanges(
             event: PostgresChangeEvent.all,
             schema: 'public',
             table: 'friend_messages',
             callback: (p) {
               final id = p.newRecord['id'];
-              if (id != null) onMessage('$id');
+              if (id != null) onMessage('$id', p.newRecord['chat_id'] as String?, '${p.newRecord['user_id']}');
             },
           )
           .onPostgresChanges(
             event: PostgresChangeEvent.all,
             schema: 'public',
-            table: 'friend_chat_state',
+            table: 'friend_chat_members',
             callback: (p) {
-              final id = p.newRecord['user_id'];
-              if (id != null) onState('$id', FriendMessage._time(p.newRecord['typing_at']));
+              final chat = p.newRecord['chat_id'], user = p.newRecord['user_id'];
+              if (chat != null) onState('$chat', '$user', FriendMessage._time(p.newRecord['typing_at']));
             },
           )
           .subscribe();

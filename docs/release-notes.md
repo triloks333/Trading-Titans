@@ -17,7 +17,7 @@ there is one). A test fails when the pubspec version has no entry.
 Every version after 2.1.5 also needs a `clip` (Manav, 22 Dec): 6 to 8 silent seconds of the new feature that repeat
 over the picture. It is an animated WebP, which Flutter plays by itself, so it needs no
 video package, has no sound and cannot interrupt music. Copy
-`scripts/whats_new/friends_chat.html`, draw the new feature, and run
+`scripts/whats_new/friend_chats.html`, draw the new feature, and run
 `node scripts/whats_new/make_clip.js page.html app/assets/whats_new/x.y.z-clip.webp`
 (Playwright, ffmpeg and FLUTTER_ROOT needed; end the name in `.mp4` for a copy to send
 around). Keep the picture: it is what people see while the clip loads, when they have

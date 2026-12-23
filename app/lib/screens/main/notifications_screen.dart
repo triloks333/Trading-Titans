@@ -3,10 +3,12 @@ import 'package:flutter/material.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import '../../core/app_constants.dart';
 import '../../core/theme.dart';
+import '../../services/friend_chat_service.dart';
 import '../../services/theme_service.dart';
 import '../../widgets/auth_kit.dart';
 import '../../widgets/empty_state.dart';
 import 'chat_screen.dart';
+import 'friend_chat_screen.dart';
 import 'friends_screen.dart';
 import 'package:url_launcher/url_launcher.dart';
 import '../../widgets/app_network_image.dart';
@@ -550,6 +552,19 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
   Future<void> _openCta(Map<String, dynamic> n) => openNotificationCta(context, _actionData(n));
 }
 
+/// Opens the one-to-one chat or group an alert is about, if it names one.
+Future<void> _openChatFrom(NavigatorState navigator, Map<String, dynamic>? data) async {
+  try {
+    final id = await FriendChatService.instance.chatIdFor(data);
+    final chat = id == null ? null : await FriendChatService.instance.chat(id);
+    if (chat != null && navigator.mounted) {
+      await navigator.push(MaterialPageRoute<void>(builder: (_) => FriendChatScreen(chat: chat)));
+    }
+  } catch (_) {
+    // The list is open; the person can pick the chat there.
+  }
+}
+
 /// Follows a notification's call to action.
 ///
 /// Top-level so a system-tray push tap and the in-app button land in the same
@@ -638,9 +653,13 @@ Future<void> openNotificationCta(
       );
       return;
     case 'friends_chat':
-      await Navigator.of(context).push(
-        MaterialPageRoute(builder: (_) => const ChatScreen(initialTab: 1)),
+      // The list goes underneath, so Back leads to it.
+      final navigator = Navigator.of(context);
+      final list = navigator.push(
+        MaterialPageRoute<void>(builder: (_) => const ChatScreen(initialTab: 1)),
       );
+      await _openChatFrom(navigator, data);
+      await list;
       return;
     case 'friends':
       await Navigator.of(context).push(

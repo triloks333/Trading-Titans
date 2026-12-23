@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'community_wishlist_screen.dart';
+import '../../widgets/chat_rules.dart';
 import 'friends_chat_view.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:image_picker/image_picker.dart';
@@ -714,6 +715,7 @@ class _ChatScreenState extends State<ChatScreen> with SingleTickerProviderStateM
   Future<void> _sendText() async {
     final text = _controller.text;
     if (text.trim().isEmpty || _sending) return;
+    if (!await ChatRules.agree(context) || !mounted) return;
 
     // Handle Edit Mode
     if (_editingMessage != null) {
@@ -787,6 +789,7 @@ class _ChatScreenState extends State<ChatScreen> with SingleTickerProviderStateM
 
   Future<void> _sendImage() async {
     if (_sending) return;
+    if (!await ChatRules.agree(context) || !mounted) return;
     if (_editingMessage != null) _cancelEditing();
 
     final picked = await ImagePicker().pickImage(
@@ -978,12 +981,16 @@ class _ChatScreenState extends State<ChatScreen> with SingleTickerProviderStateM
         title: Row(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Text(
-              'Titans Room',
-              style: GoogleFonts.ibmPlexSans(
-                fontWeight: FontWeight.bold,
-                color: AppColors.ink,
-                fontSize: 18,
+            Flexible(
+              child: Text(
+                'Titans Room',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: GoogleFonts.ibmPlexSans(
+                  fontWeight: FontWeight.bold,
+                  color: AppColors.ink,
+                  fontSize: 18,
+                ),
               ),
             ),
             const SizedBox(width: 8),
@@ -1024,7 +1031,13 @@ class _ChatScreenState extends State<ChatScreen> with SingleTickerProviderStateM
           ],
         ),
         actions: [
-          // Friends has its own mute, on its own tab.
+          if (_tabs.index == 0)
+            IconButton(
+              tooltip: 'Chat rules',
+              icon: Icon(Icons.shield_outlined, size: 21, color: AppColors.ink3),
+              onPressed: () => ChatRules.show(context),
+            ),
+          // Each friends chat has its own mute.
           if (_tabs.index == 0) IconButton(
             icon: Icon(
               _isChatNotificationsMuted

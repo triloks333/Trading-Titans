@@ -280,7 +280,10 @@ class NotificationService {
             try {
               final replyTo = chatMessageIdFrom(response.payload);
               if (isFriendsChat(response.payload)) {
-                await FriendChatService.instance.sendText(replyText.trim(), replyToId: replyTo);
+                final chat = await FriendChatService.instance.chatIdFor(parseActionData(response.payload));
+                if (chat != null) {
+                  await FriendChatService.instance.sendText(chat, replyText.trim(), replyToId: replyTo);
+                }
               } else {
                 await ChatService.instance.sendText(replyText.trim(), replyToId: replyTo);
               }
@@ -300,7 +303,8 @@ class NotificationService {
         if (response.actionId == 'chat_mute_8h') {
           if (isFriendsChat(response.payload)) {
             try {
-              await FriendChatService.instance.mute(const Duration(hours: 8));
+              final chat = await FriendChatService.instance.chatIdFor(parseActionData(response.payload));
+              if (chat != null) await FriendChatService.instance.mute(chat, const Duration(hours: 8));
             } catch (e) {
               debugPrint('Mute friends chat error: $e');
             }
@@ -617,10 +621,15 @@ class NotificationService {
         if (title.isEmpty && body.isEmpty) return;
 
         final category = categoryFromType(data['type']);
-        // The server already skips people who muted Friends chat, so only "is it
-        // on screen" is left to check.
+        // The server already skips people who muted the chat, so only "is it on
+        // screen" is left to check. The list shows new messages itself.
         if (isFriendsChat(data)) {
-          if (FriendChatService.isOpen) return;
+          final open = FriendChatService.openChatId;
+          if (open == null
+              ? FriendChatService.isListOpen
+              : open == await FriendChatService.instance.chatIdFor(data)) {
+            return;
+          }
           unawaited(FriendChatService.instance.refreshBadge());
         } else if (category == NotificationCategory.chat) {
           final isEveryone = data['is_everyone'] == 'true' ||
