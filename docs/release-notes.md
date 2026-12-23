@@ -33,6 +33,20 @@ matters for people on 2.1.2 and older, whose installed app shows the blocking po
 
 ---
 
+## 2.1.7 (versionCode 77)
+
+Built on 2.1.6 (76). Share a screenshot to a chat or another app, Android 14 and newer (PR #76, adds share_plus); opening a chat clears its phone notifications (PR #75, server part live); a longer What's New video (PR #74). No new permissions. The 30-day chats change (PR #79) is not in this version. Optional update: leave the popup unarmed and the minimum version at 2.0.9.
+
+### Play Store "What's new" (paste this)
+
+```
+• Take a screenshot in the app and share it right away: to Titans Room, a group, a friend or another app (Android 14 and newer)
+• Opening a chat now clears its notifications from your phone
+• What's New has a longer video that shows all the recent updates
+```
+
+---
+
 ## 2.1.6 (versionCode 76)
 
 Built on 2.1.5 (75). One-to-one friend chats, groups pinned on top, tagging and chat rules (PR #72); Edit profile, zoom out in the photo crop and photos in chats (PR #71); a clip in What's New (PR #69); a repeated sell never opens a short position (PR #70, server only). Every server part is live since 23 Dec. No new permissions. The public bio belongs under "Other user-generated content" in the Data safety form. Optional update: leave the popup unarmed and the minimum version at 2.0.9.
