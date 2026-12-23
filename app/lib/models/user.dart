@@ -10,6 +10,12 @@ class User {
   final String? referredBy;
   final bool isAdmin;
 
+  /// A line about themselves, shown on their public profile.
+  final String bio;
+
+  /// Contact number for payments. Never shown to other members.
+  final String phone;
+
   User({
     required this.id,
     required this.email,
@@ -21,6 +27,8 @@ class User {
     required this.referralCode,
     this.referredBy,
     required this.isAdmin,
+    this.bio = '',
+    this.phone = '',
   });
 
   factory User.fromJson(Map<String, dynamic> json) {
@@ -35,6 +43,8 @@ class User {
       referralCode: json['referral_code'] as String? ?? '',
       referredBy: json['referred_by'] as String?,
       isAdmin: json['is_admin'] as bool? ?? false,
+      bio: json['bio'] as String? ?? '',
+      phone: json['phone'] as String? ?? '',
     );
   }
 
@@ -50,6 +60,8 @@ class User {
       'referral_code': referralCode,
       'referred_by': referredBy,
       'is_admin': isAdmin,
+      'bio': bio,
+      'phone': phone,
     };
   }
 }

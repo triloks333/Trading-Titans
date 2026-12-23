@@ -96,3 +96,62 @@ select refuses(format('select public_profile(%L)', :'asha'), '%permission denied
 select refuses(format('select * from user_avatars(array[%L]::uuid[])', :'asha'), '%permission denied%', 'or photos');
 select refuses('select * from contest_board()', '%permission denied%', 'or the Cup board');
 reset role;
+
+-- Editing your own profile
+insert into auth.users (id, email) values (:'asha', 'asha@example.com'), (:'ravi', 'login@example.com') on conflict (id) do update set email = excluded.email;
+set role authenticated;
+select set_config('request.jwt.sub', :'asha', false);
+select update_my_profile('  Asha   Patel ', ' Learning  options ', '98765 43210');
+select ok((select name = 'Asha Patel' and bio = 'Learning options' and phone = '+919876543210' from profiles where id = :'asha'), 'name, bio and number saved and tidied');
+select ok(public_profile(:'asha') ->> 'bio' = 'Learning options' and public_profile(:'asha')::text !~ '9876543210', 'the bio is public, the number is not');
+select update_my_profile('Asha Patel', '', '');
+select ok((select bio is null and phone is null from profiles where id = :'asha'), 'blank clears the bio and number');
+select update_my_profile('Asha Patel', null, '+44 7911 123456');
+select ok((select phone = '+447911123456' from profiles where id = :'asha'), 'a number from another country');
+select refuses('select update_my_profile(''Asha Patel'', null, ''12345'')', 'profile: enter your phone number%', 'a number without its country code');
+select refuses(format('select update_my_profile(%L, null, null)', n), 'profile: %', 'name refused: ' || l)
+  from (values ('A', 'too short'), (repeat('a', 41), 'too long'), ('me@example.com', 'an email'), ('12345', 'only digits'), (E'\u200B\u200B\u200B', 'invisible'),
+               ('Trading Titans', 'our name'), ('TradingTitan Help', 'our name'), ('Titan Support', 'support'), ('ADMIN', 'admin'), ('everyone', 'everyone')) v(n, l);
+select refuses('select update_my_profile(''Asha Patel'', repeat(''a'', 121), null)', 'profile: your bio can have%', 'bio too long');
+select refuses('select update_my_profile(''Asha Patel'', ''join www.example.com'', null)', 'profile: links%', 'no links in a bio');
+select refuses('update profiles set name = ''x''', '%permission denied%', 'no direct write to the name');
+select refuses('select profile_text_allowed(''x'')', '%permission denied%', 'the word check is internal');
+select refuses(format('select admin_clear_bio(%L)', :'asha'), 'admin only', 'only admins clear bios');
+select update_my_profile(U&'\0906\0936\093E \0930\093E\091C', null, null);
+select ok((select name = U&'\0906\0936\093E \0930\093E\091C' from profiles where id = :'asha'), 'a Hindi name');
+select update_my_profile('Badminton Asha', null, null);
+select ok((select name = 'Badminton Asha' from profiles where id = :'asha'), 'reserved words only count as whole words');
+select update_my_profile('Asha 4', null, null);
+select update_my_profile('Asha 5', null, null);
+select refuses('select update_my_profile(''Asha 6'', null, null)', 'profile: you have changed your name a lot%', 'five name changes a day');
+select update_my_profile('Asha 5', 'Still fine', null);
+select ok((select bio = 'Still fine' from profiles where id = :'asha'), 'the bio still saves after that');
+select set_config('request.jwt.sub', :'mail', false);
+select update_my_profile('someone@example.com', null, '9876543211');
+select ok((select phone = '+919876543211' from profiles where id = :'mail'), 'an old name that breaks the rules doesn''t block other changes');
+select set_config('request.jwt.claims', '{"is_anonymous":true}', false);
+select refuses('select update_my_profile(''Guest'', null, null)', 'profile: create a free account%', 'guests can''t edit');
+select set_config('request.jwt.claims', '', false);
+select set_config('request.jwt.sub', :'boss', false);
+select update_my_profile('Titans Support', null, null);
+select ok((select name = 'Titans Support' from profiles where id = :'boss'), 'admins may use reserved names');
+select admin_clear_bio(:'asha');
+reset role;
+select ok((select bio is null from profiles where id = :'asha'), 'an admin clears a bio');
+
+-- The chat rules' word check, once it exists
+create function public.chat_has_blocked_word(p_text text) returns boolean language sql immutable as $$ select p_text ~* 'badword' $$;
+set role authenticated;
+select set_config('request.jwt.sub', :'ravi', false);
+select refuses('select update_my_profile(''Badword Ravi'', null, null)', 'profile: that name breaks%', 'abusive names refused');
+select refuses('select update_my_profile(''Ravi'', ''badword'', null)', 'profile: your bio breaks%', 'abusive bios refused');
+reset role;
+
+-- A confirmed email change
+update auth.users set email = 'new@example.com' where id = :'asha';
+select ok((select email = 'new@example.com' from profiles where id = :'asha'), 'a confirmed email reaches the profile');
+update auth.users set email = 'other@example.com' where id = :'ravi';
+select ok((select email = 'ravi@example.com' from profiles where id = :'ravi'), 'a profile email that differed is left alone');
+set role anon;
+select refuses('select update_my_profile(''x'', null, null)', '%permission denied%', 'signed-out visitors can''t edit');
+reset role;

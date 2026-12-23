@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Runs the profile photo and public profile migration and its tests against a
+# Runs the profile photo, public profile and edit profile migrations and their tests against a
 # throwaway local Postgres (16+). Nothing here touches the Supabase project.
 #   PGHOST=/tmp PGPORT=54329 PGUSER=postgres ./supabase/tests/profiles/run.sh
 set -euo pipefail
@@ -15,5 +15,7 @@ done
 run -f "$here/stub.sql"
 run -f "$mig/20261224000000_profile_photos_and_public_profiles.sql" >/dev/null
 run -f "$mig/20261224000000_profile_photos_and_public_profiles.sql" >/dev/null   # safe to run twice
+run -f "$mig/20261225000000_edit_profile.sql" >/dev/null
+run -f "$mig/20261225000000_edit_profile.sql" >/dev/null
 run -At -f "$here/test.sql" | grep '^ok'
 echo "profiles: all checks passed"

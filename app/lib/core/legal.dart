@@ -279,9 +279,10 @@ class LegalDocs {
               'hash of your password. If you sign in with Google, we receive '
               'your email address and basic profile details from Google, not '
               'your Google password.',
-          'Profile and Uploads: a profile photo or a screenshot, only if you '
-              'choose to attach one (for example to a support ticket or feature '
-              'request).',
+          'Profile and Uploads: a profile photo, a short bio, a phone number or '
+              'a screenshot, only if you choose to add one. Your name, photo and '
+              'bio are visible to other members; your email address and phone '
+              'number are not.',
           'Simulated Trading Activity: your virtual orders, holdings, trade '
               'history, simulated profit and loss, watchlists, price alerts, '
               'demo wallet balance, challenge progress and XP.',

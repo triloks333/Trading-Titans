@@ -1656,14 +1656,14 @@ class SupabaseService {
     return session;
   }
 
-  /// Reads the user's saved mobile number from `auth.users` metadata or `profiles.phone`.
+  /// Where the checkout remembers the mobile number on this phone.
+  static const phonePrefKey = 'tt_checkout_phone_v1';
+
+  /// Reads the user's saved mobile number: the one from Edit profile
+  /// (`profiles.phone`), else the one an older app version kept in `auth.users`.
   Future<String?> getSavedPhoneNumber() async {
     final user = currentUser;
     if (user == null) return null;
-    final metaPhone = user.userMetadata?['phone'] as String?;
-    if (metaPhone != null && metaPhone.trim().isNotEmpty) {
-      return metaPhone.trim();
-    }
     try {
       final row = await client
           .from('profiles')
@@ -1673,7 +1673,8 @@ class SupabaseService {
       final dbPhone = (row?['phone'] as String?)?.trim();
       if (dbPhone != null && dbPhone.isNotEmpty) return dbPhone;
     } catch (_) {}
-    return null;
+    final metaPhone = (user.userMetadata?['phone'] as String?)?.trim();
+    return metaPhone == null || metaPhone.isEmpty ? null : metaPhone;
   }
 
   /// Polls `payment_orders` / `subscriptions` until `razorpay-webhook` has
@@ -4709,6 +4710,14 @@ class SupabaseService {
     final res = await client.rpc('public_profile', params: {'p_user': userId});
     return res == null ? null : Map<String, dynamic>.from(res as Map);
   }
+
+  /// Saves your own name, bio and phone number; blank clears the last two. The
+  /// server's refusals start with `profile: ` (20261225000000).
+  Future<void> updateMyProfile({required String name, required String bio, required String phone}) =>
+      client.rpc('update_my_profile', params: {'p_name': name, 'p_bio': bio, 'p_phone': phone});
+
+  /// Admin only, checked on the server.
+  Future<void> adminClearBio(String userId) => client.rpc('admin_clear_bio', params: {'p_user': userId});
 
   /// [reason] is 'photo', 'name', 'impersonation' or 'other'.
   Future<void> reportProfile(String userId, String reason) =>

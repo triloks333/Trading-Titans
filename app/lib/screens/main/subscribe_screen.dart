@@ -49,7 +49,6 @@ class SubscribeScreen extends StatefulWidget {
 }
 
 class _SubscribeScreenState extends State<SubscribeScreen> {
-  static const String _phonePrefKey = 'tt_checkout_phone_v1';
 
   late Future<List<PlanOption>> _plans;
   late int _selectedTab;
@@ -171,13 +170,13 @@ class _SubscribeScreenState extends State<SubscribeScreen> {
   Future<void> _loadSavedPhone() async {
     try {
       final prefs = await SharedPreferences.getInstance();
-      final local = prefs.getString(_phonePrefKey)?.trim();
+      final local = prefs.getString(SupabaseService.phonePrefKey)?.trim();
       if (local != null && local.isNotEmpty && mounted) {
         setState(() => _savedPhone = local);
       }
       final remote = await SupabaseService().getSavedPhoneNumber();
       if (remote != null && remote.isNotEmpty) {
-        await prefs.setString(_phonePrefKey, remote);
+        await prefs.setString(SupabaseService.phonePrefKey, remote);
         if (mounted) setState(() => _savedPhone = remote);
       }
     } catch (_) {}

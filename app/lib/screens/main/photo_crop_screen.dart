@@ -1,3 +1,4 @@
+import 'dart:math' as math;
 import 'dart:ui' as ui;
 
 import 'package:flutter/foundation.dart';
@@ -9,6 +10,9 @@ import '../../core/theme.dart';
 
 /// Lets the member move and zoom a picture inside a circle, then returns it as a
 /// 512 px square JPEG (or null if they go back).
+///
+/// It opens with the picture filling the circle. Zooming out goes as far as the
+/// whole picture fitting inside it, with a blurred copy behind to fill the gaps.
 ///
 /// Redrawing the picture also drops everything hidden in the original file,
 /// including where it was taken, which must not reach a public photo.
@@ -25,11 +29,17 @@ class PhotoCropScreen extends StatefulWidget {
 
 class _PhotoCropScreenState extends State<PhotoCropScreen> {
   final _frame = GlobalKey();
-  final _view = TransformationController();
   ui.Image? _image;
   bool _failed = false;
   bool _saving = false;
-  double? _centredFor;
+
+  /// 1 fills the frame along the picture's shorter edge.
+  double _zoom = 1;
+  static const _maxZoom = 5.0;
+
+  /// The picture's centre, away from the middle of the frame, in frame widths.
+  Offset _centre = Offset.zero;
+  double _zoomAtStart = 1;
 
   @override
   void initState() {
@@ -39,7 +49,6 @@ class _PhotoCropScreenState extends State<PhotoCropScreen> {
 
   @override
   void dispose() {
-    _view.dispose();
     _image?.dispose();
     super.dispose();
   }
@@ -52,6 +61,28 @@ class _PhotoCropScreenState extends State<PhotoCropScreen> {
     } catch (_) {
       if (mounted) setState(() => _failed = true);
     }
+  }
+
+  /// The picture's size at zoom 1, in frame widths.
+  Size get _fill {
+    final short = math.min(_image!.width, _image!.height);
+    return Size(_image!.width / short, _image!.height / short);
+  }
+
+  /// Small enough for the picture's corners to touch the circle.
+  double get _minZoom => 1 / math.sqrt(_fill.width * _fill.width + _fill.height * _fill.height);
+
+  /// Zooms to [zoom] around [focal] and moves by [by], both in frame widths from
+  /// the middle. A picture bigger than the frame always covers it; a smaller one
+  /// always stays inside it.
+  void _place(double zoom, {Offset focal = Offset.zero, Offset by = Offset.zero}) {
+    final next = zoom.clamp(_minZoom, _maxZoom);
+    final moved = focal + (_centre - focal) * (next / _zoom) + by;
+    final spareX = (_fill.width * next - 1).abs() / 2, spareY = (_fill.height * next - 1).abs() / 2;
+    setState(() {
+      _zoom = next;
+      _centre = Offset(moved.dx.clamp(-spareX, spareX), moved.dy.clamp(-spareY, spareY));
+    });
   }
 
   Future<void> _done() async {
@@ -100,7 +131,8 @@ class _PhotoCropScreenState extends State<PhotoCropScreen> {
                       : Padding(padding: const EdgeInsets.all(AppSpacing.lg), child: _cropper(image)),
             ),
           ),
-          Text('Drag to move, pinch to zoom', style: AppFonts.sans(size: 13, color: Colors.white70)),
+          if (image != null && !_failed) _zoomBar(),
+          Text('Drag to move, pinch to zoom in or out', style: AppFonts.sans(size: 13, color: Colors.white70)),
           Padding(
             padding: const EdgeInsets.all(AppSpacing.lg),
             child: SizedBox(
@@ -116,33 +148,71 @@ class _PhotoCropScreenState extends State<PhotoCropScreen> {
     );
   }
 
+  /// Steps evenly from the whole picture to the closest zoom.
+  Widget _zoomBar() {
+    final low = math.log(_minZoom), high = math.log(_maxZoom);
+    Widget button(IconData icon, String label, double factor) => IconButton(
+          tooltip: label,
+          color: Colors.white,
+          disabledColor: Colors.white30,
+          onPressed: (factor < 1 ? _zoom <= _minZoom : _zoom >= _maxZoom) ? null : () => _place(_zoom * factor),
+          icon: Icon(icon),
+        );
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: AppSpacing.lg),
+      child: Row(children: [
+        button(Icons.zoom_out_rounded, 'Zoom out', 1 / 1.25),
+        Expanded(
+          child: Slider(
+            min: low,
+            max: high,
+            value: math.log(_zoom).clamp(low, high),
+            semanticFormatterCallback: (v) => '${(math.exp(v) * 100).round()}%',
+            onChanged: (v) => _place(math.exp(v)),
+          ),
+        ),
+        button(Icons.zoom_in_rounded, 'Zoom in', 1.25),
+      ]),
+    );
+  }
+
   Widget _cropper(ui.Image image) => AspectRatio(
         aspectRatio: 1,
         child: LayoutBuilder(builder: (context, box) {
           final side = box.maxWidth;
-          // Scaled so the shorter edge fills the frame: no empty bars at any position.
-          final scale = side / (image.width < image.height ? image.width : image.height);
-          final w = image.width * scale, h = image.height * scale;
-          if (_centredFor != side) {
-            _centredFor = side;
-            _view.value = Matrix4.translationValues((side - w) / 2, (side - h) / 2, 0);
-          }
-          return Stack(children: [
-            RepaintBoundary(
-              key: _frame,
-              child: ColoredBox(
-                color: Colors.white,
-                child: InteractiveViewer(
-                  transformationController: _view,
-                  constrained: false,
-                  minScale: 1,
-                  maxScale: 5,
-                  child: SizedBox(width: w, height: h, child: RawImage(image: image, fit: BoxFit.fill, filterQuality: FilterQuality.medium)),
+          final w = _fill.width * _zoom * side, h = _fill.height * _zoom * side;
+          Offset fromMiddle(Offset p) => Offset(p.dx / side - 0.5, p.dy / side - 0.5);
+          return GestureDetector(
+            key: const Key('photo_crop_area'),
+            onScaleStart: (_) => _zoomAtStart = _zoom,
+            onScaleUpdate: (d) =>
+                _place(_zoomAtStart * d.scale, focal: fromMiddle(d.localFocalPoint), by: d.focalPointDelta / side),
+            child: Stack(children: [
+              RepaintBoundary(
+                key: _frame,
+                child: ClipRect(
+                  child: ColoredBox(
+                    color: Colors.black,
+                    child: Stack(fit: StackFit.expand, children: [
+                      if (w < side || h < side)
+                        ImageFiltered(
+                          imageFilter: ui.ImageFilter.blur(sigmaX: side / 16, sigmaY: side / 16, tileMode: TileMode.clamp),
+                          child: RawImage(image: image, fit: BoxFit.cover),
+                        ),
+                      Positioned(
+                        left: side / 2 + _centre.dx * side - w / 2,
+                        top: side / 2 + _centre.dy * side - h / 2,
+                        width: w,
+                        height: h,
+                        child: RawImage(image: image, fit: BoxFit.fill, filterQuality: FilterQuality.medium),
+                      ),
+                    ]),
+                  ),
                 ),
               ),
-            ),
-            const Positioned.fill(child: IgnorePointer(child: CustomPaint(painter: _CircleGuide()))),
-          ]);
+              const Positioned.fill(child: IgnorePointer(child: CustomPaint(painter: _CircleGuide()))),
+            ]),
+          );
         }),
       );
 }

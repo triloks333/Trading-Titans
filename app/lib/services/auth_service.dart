@@ -921,6 +921,72 @@ class AuthService extends ChangeNotifier {
     }
   }
 
+  // ── Edit profile ───────────────────────────────────────────────────────────
+
+  /// Whether this account signs in with an email and password. A Google or Apple
+  /// account's email belongs to that provider, so it can't be changed here.
+  bool get canChangeEmail {
+    final providers = _supabase.currentUser?.appMetadata['providers'];
+    return !isGuest && providers is List && providers.contains('email');
+  }
+
+  /// The new address waiting for its link to be opened, if any.
+  String? get pendingEmail {
+    final pending = _supabase.currentUser?.newEmail?.trim();
+    return pending == null || pending.isEmpty ? null : pending;
+  }
+
+  /// Saves name, bio and phone number. Throws an [Exception] with a message to show.
+  Future<void> updateProfile({required String name, required String bio, required String phone}) async {
+    try {
+      await _supabase.updateMyProfile(name: name, bio: bio, phone: phone);
+    } on PostgrestException catch (e) {
+      const mark = 'profile: ';
+      if (!e.message.startsWith(mark)) throw Exception("Your changes couldn't be saved. Please try again.");
+      final text = e.message.substring(mark.length);
+      throw Exception('${text[0].toUpperCase()}${text.substring(1)}.');
+    } catch (_) {
+      throw Exception("Your changes couldn't be saved. Check your connection and try again.");
+    }
+    await refreshUser();
+    await _forgetOldPhone();
+  }
+
+  /// The checkout also keeps the number on the phone and, in older versions, in the
+  /// sign-in record. Left alone, those copies would bring a changed number back.
+  Future<void> _forgetOldPhone() async {
+    final saved = _user?.phone ?? '';
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await (saved.isEmpty ? prefs.remove(SupabaseService.phonePrefKey) : prefs.setString(SupabaseService.phonePrefKey, saved));
+      if ((_supabase.currentUser?.userMetadata?['phone'] as String? ?? '') == saved) return;
+      await _supabase.client.auth.updateUser(UserAttributes(data: {'phone': saved}));
+    } catch (e) {
+      debugPrint('Old phone number not cleared: $e');
+    }
+  }
+
+  /// Asks for a new sign-in email. Nothing changes until the link sent to it is
+  /// opened, so a typo can't lock anyone out and nobody can take another's address.
+  Future<void> changeEmail(String email) async {
+    try {
+      await _supabase.client.auth.updateUser(
+        UserAttributes(email: email.trim()),
+        emailRedirectTo: AppConstants.authRedirectUrl,
+      );
+    } on AuthException catch (e) {
+      final m = e.message.toLowerCase();
+      throw Exception(e.code == 'email_exists' || m.contains('already been registered')
+          ? 'Another account already uses that email.'
+          : m.contains('rate limit') || m.contains('security purposes')
+              ? 'Too many emails sent. Please wait a few minutes and try again.'
+              : mapAuthException(e));
+    } catch (_) {
+      throw Exception("The email couldn't be sent. Check your connection and try again.");
+    }
+    notifyListeners();
+  }
+
   Future<void> logout() async {
     await _supabase.signOut();
     _user = null;

@@ -77,6 +77,8 @@ class TitanAvatar extends StatelessWidget {
           if (url == null) return initial;
           return Image.network(
             url,
+            // A new key makes a photo that failed to load try again.
+            key: ValueKey((url, photos.retriesFor(userId))),
             width: size,
             height: size,
             fit: BoxFit.cover,
@@ -85,7 +87,10 @@ class TitanAvatar extends StatelessWidget {
             excludeFromSemantics: true,
             // The initial holds the space until the photo is ready, and stays if it fails.
             frameBuilder: (_, child, frame, sync) => sync || frame != null ? child : initial,
-            errorBuilder: (_, _, _) => initial,
+            errorBuilder: (_, _, _) {
+              photos.failed(userId!, url);
+              return initial;
+            },
           );
         },
       ),

@@ -55,6 +55,50 @@ void main() {
     expect(calls, 1);
   });
 
+  testWidgets('a photo added while a screen is open appears by itself', (tester) async {
+    final files = <String, String>{};
+    var calls = 0;
+    final store = AvatarStore(
+      loader: (ids) async {
+        calls++;
+        return {for (final id in ids) if (files[id] != null) id: files[id]!};
+      },
+      urlOf: (p) => 'https://x/$p',
+      now: () => tester.binding.clock.now(),
+    );
+    await tester.pumpWidget(MaterialApp(home: TitanAvatar(userId: _a, name: 'Asha', store: store)));
+    await tester.pumpAndSettle();
+    expect(find.byType(Image), findsNothing);
+
+    files[_a] = '$_a/1.jpg';
+    await tester.pump(const Duration(seconds: 70));
+    await tester.pump(const Duration(seconds: 70));
+    await tester.pump();
+    expect(find.byType(Image), findsOneWidget);
+
+    // With no avatar left on screen, nothing keeps asking.
+    await tester.pumpWidget(const SizedBox());
+    final before = calls;
+    await tester.pump(const Duration(minutes: 30));
+    expect(calls, before);
+  });
+
+  test('a photo that no longer loads is looked up again after a minute, not at once', () async {
+    var now = DateTime(2026), calls = 0;
+    final store = AvatarStore(loader: (_) async => {_a: '$_a/${++calls}.jpg'}, urlOf: (p) => p, now: () => now);
+    store.urlFor(_a);
+    await Future<void>.delayed(Duration.zero);
+    store.failed(_a, '$_a/1.jpg');
+    store.urlFor(_a);
+    await Future<void>.delayed(Duration.zero);
+    expect(calls, 1);
+    now = now.add(const Duration(seconds: 61));
+    store.urlFor(_a);
+    await Future<void>.delayed(Duration.zero);
+    expect(store.urlFor(_a), '$_a/2.jpg');
+    expect(store.retriesFor(_a), 1);
+  });
+
   testWidgets('shows the initial with no photo and when the photo fails to load', (tester) async {
     final store = AvatarStore(loader: (_) async => {_a: '$_a/1.jpg'}, urlOf: (p) => 'https://x/$p');
     var taps = 0;

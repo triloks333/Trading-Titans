@@ -18,6 +18,7 @@ import '../../widgets/plan_badge.dart';
 import '../../widgets/profile_photo_sheet.dart';
 import '../../widgets/titan_avatar.dart';
 import '../../widgets/upgrade_sheet.dart';
+import 'edit_profile_screen.dart';
 
 /// Opens the public profile of [userId]. Completes when it is closed.
 Future<void> openUserProfile(BuildContext context, String userId) {
@@ -77,6 +78,7 @@ class _UserProfileScreenState extends State<UserProfileScreen> {
   int _n(String key) => (_p?[key] as num?)?.toInt() ?? 0;
   bool get _viewerIsAdmin => widget.isAdminViewer ?? context.read<AuthService>().user?.isAdmin == true;
   bool get _isMe => _p?['is_me'] == true;
+  String get _bio => _p?['bio'] as String? ?? '';
   String get _name => _p?['name'] as String? ?? 'Titan';
 
   void _say(String text) => ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(text)));
@@ -112,7 +114,7 @@ class _UserProfileScreenState extends State<UserProfileScreen> {
           const SizedBox(height: AppSpacing.sm),
           for (final (value, label) in const [
             ('photo', "The photo isn't appropriate"),
-            ('name', "The name isn't appropriate"),
+            ('name', "The name or bio isn't appropriate"),
             ('impersonation', 'Pretending to be someone else'),
             ('other', 'Something else'),
           ])
@@ -167,6 +169,16 @@ class _UserProfileScreenState extends State<UserProfileScreen> {
       if (mounted) _say(block ? "Photo removed. They can't add another." : 'Photo removed.');
     } catch (e) {
       if (mounted) _say("That photo couldn't be removed.");
+    }
+  }
+
+  Future<void> _adminClearBio() async {
+    try {
+      await SupabaseService().adminClearBio(widget.userId);
+      await _load();
+      if (mounted) _say('Bio removed.');
+    } catch (e) {
+      if (mounted) _say("That bio couldn't be removed.");
     }
   }
 
@@ -237,6 +249,7 @@ class _UserProfileScreenState extends State<UserProfileScreen> {
             PopupMenuItem(value: () => _adminRemove(block: false), child: const Text('Remove photo (admin)')),
             PopupMenuItem(value: () => _adminRemove(block: true), child: const Text('Remove photo and block new ones (admin)')),
           ],
+          if (_viewerIsAdmin && _bio.isNotEmpty) PopupMenuItem(value: _adminClearBio, child: const Text('Remove bio (admin)')),
         ],
       );
 
@@ -306,6 +319,10 @@ class _UserProfileScreenState extends State<UserProfileScreen> {
           _tag('FREE MEMBER', AppColors.ink3, AppColors.cream),
         _tag('LEVEL ${TitanLevel.ladder.indexOf(level) + 1} · ${level.name.toUpperCase()}', AppColors.ink3, AppColors.cream),
       ]),
+      if (_bio.isNotEmpty) ...[
+        const SizedBox(height: AppSpacing.md),
+        Text(_bio, textAlign: TextAlign.center, style: AppFonts.sans(size: 14, color: AppColors.ink2, height: 1.4)),
+      ],
       const SizedBox(height: AppSpacing.sm),
       Text(
         [
@@ -329,7 +346,19 @@ class _UserProfileScreenState extends State<UserProfileScreen> {
     if (_isMe) {
       return Padding(
         padding: const EdgeInsets.only(bottom: AppSpacing.lg),
-        child: Text('This is how other members see you.', textAlign: TextAlign.center, style: AppText.bodySmall),
+        child: Column(children: [
+          OutlinedButton.icon(
+            style: OutlinedButton.styleFrom(minimumSize: const Size.fromHeight(48)),
+            onPressed: () async {
+              await openEditProfile(context);
+              if (mounted) await _load();
+            },
+            icon: const Icon(Icons.edit_outlined, size: 18),
+            label: const Text('Edit profile'),
+          ),
+          const SizedBox(height: AppSpacing.sm),
+          Text('This is how other members see you.', textAlign: TextAlign.center, style: AppText.bodySmall),
+        ]),
       );
     }
     return Column(children: [
