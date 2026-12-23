@@ -1,6 +1,6 @@
 // Renders a What's New clip:
-//   node make_clip.js friends_chat.html clip.webp   for the app
-//   node make_clip.js friends_chat.html clip.mp4    to send to people
+//   node make_clip.js friend_chats.html clip.webp   for the app
+//   node make_clip.js friend_chats.html clip.mp4    to send to people
 //
 // Needs Playwright's Chromium, ffmpeg, and FLUTTER_ROOT (for the app's icon font).
 // The page defines LOOP (seconds) and render(seconds). See docs/release-notes.md.
@@ -17,7 +17,8 @@ if (!page_ || !out || !flutter) throw new Error('usage: FLUTTER_ROOT=... node ma
 const icons = fs.readFileSync(path.join(flutter, 'packages/flutter/lib/src/material/icons.dart'), 'utf8');
 const icon = name => String.fromCodePoint(parseInt(icons.match(new RegExp(`IconData ${name} = (?:const )?IconData\\(\\s*0x([0-9a-f]+)`))[1], 16));
 const ICONS = { mic: icon('mic_rounded'), image: icon('image_outlined'), up: icon('arrow_upward_rounded'), reply: icon('reply_rounded'),
-  play: icon('play_arrow_rounded'), pause: icon('pause_rounded'), close: icon('close') };
+  play: icon('play_arrow_rounded'), pause: icon('pause_rounded'), close: icon('close'),
+  groups: icon('groups_rounded'), pin: icon('push_pin_rounded'), back: icon('arrow_back') };
 
 // The WebP is encoded at 40 ms a frame, which has no rounding, and then retimed.
 //

@@ -1,62 +1,33 @@
 import 'dart:async';
 
-import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
-import 'package:image_picker/image_picker.dart';
 import 'package:intl/intl.dart';
 import 'package:provider/provider.dart';
-import 'package:shared_preferences/shared_preferences.dart';
 import 'package:supabase_flutter/supabase_flutter.dart' show RealtimeChannel, Supabase;
-import 'package:url_launcher/url_launcher.dart';
 
 import '../../core/theme.dart';
 import '../../services/auth_service.dart';
 import '../../services/churn_telemetry_service.dart';
 import '../../services/friend_chat_service.dart';
 import '../../services/friends_service.dart';
-import '../../services/voice_recorder.dart';
-import '../../widgets/app_network_image.dart';
-import '../../widgets/chat_image_viewer.dart';
+import '../../widgets/chat_rules.dart';
 import '../../widgets/empty_state.dart';
 import '../../widgets/error_state.dart';
-import '../../widgets/plan_badge.dart';
-import '../../widgets/swipe_to_reply.dart';
 import '../../widgets/titan_avatar.dart';
-import '../../widgets/voice_message_bubble.dart';
 import 'convert_account_screen.dart';
+import 'friend_chat_screen.dart';
+import 'friend_group_screens.dart';
 import 'friends_screen.dart';
-import 'user_profile_screen.dart';
 
-/// "Asha is typing…", "Asha and Ravi are typing…", "3 friends are typing…".
-String typingLabel(List<String> names) => switch (names) {
-      [] => '',
-      [final a] => '$a is typing…',
-      [final a, final b] => '$a and $b are typing…',
-      _ => '${names.length} friends are typing…',
-    };
-
-/// Reactions as shown under a message: each emoji once with its count, most used first.
-List<(String, int)> reactionCounts(List<FriendReaction> reactions) {
-  final counts = <String, int>{};
-  for (final r in reactions) {
-    counts[r.emoji] = (counts[r.emoji] ?? 0) + 1;
-  }
-  return [for (final e in counts.entries) (e.key, e.value)]..sort((a, b) => b.$2.compareTo(a.$2));
+/// When a chat last moved: "14:05", "Yesterday", "Monday" or "3 Dec".
+String chatTimeLabel(DateTime at, [DateTime? now]) {
+  final days = DateUtils.dateOnly(now ?? DateTime.now()).difference(DateUtils.dateOnly(at)).inDays;
+  if (days <= 0) return DateFormat('HH:mm').format(at);
+  if (days == 1) return 'Yesterday';
+  return DateFormat(days < 7 ? 'EEEE' : 'd MMM').format(at);
 }
 
-/// Something I sent that the server has not confirmed yet.
-class _Outgoing {
-  _Outgoing(this.message, this.send);
-  final FriendMessage message;
-  final Future<String> Function() send;
-  String? error;
-}
-
-/// The Friends tab of Titans Room: a WhatsApp-style chat with my friends.
-///
-/// I see my own messages and my friends' messages, and mine go to all my
-/// friends. Every rule is enforced by the database.
+/// The Friends tab of Titans Room: my groups on top, then a chat with each friend.
 class FriendsChatView extends StatefulWidget {
   const FriendsChatView({super.key});
 
@@ -65,84 +36,38 @@ class FriendsChatView extends StatefulWidget {
 }
 
 class _FriendsChatViewState extends State<FriendsChatView> with WidgetsBindingObserver {
-  static const _hiddenKey = 'friends_chat_hidden_ids';
-  static final _link = RegExp(r'https?://[^\s]+', caseSensitive: false);
-
   final _chat = FriendChatService.instance;
-  final _text = TextEditingController();
-  final _focus = FocusNode();
-  final _scroll = ScrollController();
-  final _player = VoicePlayer();
-  final Map<String, TapGestureRecognizer> _links = {};
-
-  /// Newest first.
-  List<FriendMessage> _messages = const [];
-  final List<_Outgoing> _outgoing = [];
-  Set<String> _hidden = {};
-  Map<String, String> _friendNames = const {};
+  List<FriendChat>? _chats;
   FriendChatSummary _summary = const FriendChatSummary();
-  FriendMessage? _replyingTo;
-  FriendMessage? _editing;
   Object? _error;
-  bool _loading = true;
-  bool _loadingOlder = false;
-  bool _noMore = false;
-  bool _awayFromEnd = false;
-
-  /// The oldest message that was unread on opening; the divider sits above it.
-  String? _firstUnreadId;
-
   RealtimeChannel? _channel;
+  Timer? _reloadSoon;
+
+  /// Who is typing in each chat.
   final Map<String, DateTime> _typing = {};
   Timer? _typingTick;
-  Timer? _refreshSoon;
-
-  // Recording.
-  VoiceRecorder? _recorder;
-  bool _recording = false;
-  bool _holding = false;
-  double _holdDrag = 0;
-  Timer? _recordTick;
 
   String? get _me => context.read<AuthService>().user?.id;
-  bool get _isGuest => context.read<AuthService>().isGuest;
+  late final bool _isGuest = context.read<AuthService>().isGuest;
 
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
-    FriendChatService.isOpen = true;
-    _text.addListener(_onTyped);
-    _scroll.addListener(_onScroll);
+    FriendChatService.isListOpen = true;
     FriendsService.instance.changes.addListener(_load);
-    if (_isGuest) {
-      _loading = false;
-    } else {
-      _load();
-    }
+    if (!_isGuest) _load();
   }
 
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
-    FriendChatService.isOpen = false;
+    FriendChatService.isListOpen = false;
     FriendsService.instance.changes.removeListener(_load);
     final channel = _channel;
     if (channel != null) Supabase.instance.client.removeChannel(channel);
+    _reloadSoon?.cancel();
     _typingTick?.cancel();
-    _refreshSoon?.cancel();
-    _recordTick?.cancel();
-    final recorder = _recorder;
-    if (recorder != null) {
-      unawaited((_recording ? recorder.cancel() : Future<void>.value()).whenComplete(recorder.dispose));
-    }
-    _player.dispose();
-    for (final l in _links.values) {
-      l.dispose();
-    }
-    _text.dispose();
-    _focus.dispose();
-    _scroll.dispose();
     super.dispose();
   }
 
@@ -150,537 +75,60 @@ class _FriendsChatViewState extends State<FriendsChatView> with WidgetsBindingOb
   void didChangeAppLifecycleState(AppLifecycleState state) {
     // Realtime misses what arrives while the phone is asleep.
     if (state == AppLifecycleState.resumed && !_isGuest) _load();
-    if (state == AppLifecycleState.paused && _recording) _cancelRecording();
   }
-
-  // ── Loading ──────────────────────────────────────────────────────────────
 
   Future<void> _load() async {
+    if (_isGuest) return;
     try {
-      final prefs = await SharedPreferences.getInstance();
-      final (summary, feed, lists) =
-          await (_chat.summary(), _chat.feed(), FriendsService.instance.lists()).wait;
+      final chats = await _chat.chats();
+      final summary = await _chat.summary();
       if (!mounted) return;
       setState(() {
-        _hidden = (prefs.getStringList(_hiddenKey) ?? const []).toSet();
-        if (_loading && summary.unread > 0) {
-          final unread = feed.where((m) => m.userId != _me && !m.isDeleted).take(summary.unread);
-          _firstUnreadId = unread.lastOrNull?.id;
-        }
+        _chats = chats;
         _summary = summary;
-        _friendNames = {for (final f in lists.friends) f.id: f.name};
-        // A removed friend's messages must go, so this replaces rather than merges.
-        final oldest = feed.lastOrNull?.createdAt;
-        _messages = [
-          ...feed,
-          if (oldest != null && feed.length == FriendChatService.pageSize)
-            for (final m in _messages)
-              if (m.createdAt.isBefore(oldest) && (m.userId == _me || _friendNames.containsKey(m.userId))) m,
-        ];
-        _noMore = feed.length < FriendChatService.pageSize;
-        _loading = false;
         _error = null;
       });
-      _channel ??= _chat.subscribe(onMessage: _onRemote, onState: _onState);
-      _markRead();
+      _channel ??= _chat.subscribe('list', onMessage: (_, _, _) => _soon(), onState: _onState);
     } catch (e) {
-      if (!mounted) return;
-      final cause = e is ParallelWaitError ? _firstError(e.errors) : e;
-      setState(() {
-        _loading = false;
-        if (_messages.isEmpty) _error = cause;
-      });
+      if (mounted) setState(() => _error = e);
     }
   }
 
-  static Object? _firstError(Object? errors) => switch (errors) {
-        (final AsyncError? a, final AsyncError? b, final AsyncError? c) => (a ?? b ?? c)?.error,
-        _ => errors,
-      };
-
-  Future<void> _loadOlder() async {
-    if (_loadingOlder || _noMore || _messages.isEmpty) return;
-    _loadingOlder = true;
-    try {
-      final older = await _chat.feed(before: _messages.last.createdAt);
-      if (!mounted) return;
-      final known = {for (final m in _messages) m.id};
-      setState(() {
-        _messages = [..._messages, for (final m in older) if (!known.contains(m.id)) m];
-        _noMore = older.length < FriendChatService.pageSize;
-      });
-    } catch (_) {
-      // Scrolling again retries.
-    } finally {
-      _loadingOlder = false;
-    }
+  /// One reload for a burst of changes.
+  void _soon() {
+    _reloadSoon?.cancel();
+    _reloadSoon = Timer(const Duration(milliseconds: 400), _load);
   }
 
-  void _onScroll() {
-    if (!_scroll.hasClients) return;
-    if (_scroll.position.extentAfter < 400) _loadOlder();
-    final away = _scroll.offset > 500;
-    if (away != _awayFromEnd) setState(() => _awayFromEnd = away);
-  }
-
-  /// Puts a message in its place, or replaces the copy already there.
-  void _put(FriendMessage m) {
-    final next = [for (final x in _messages) if (x.id != m.id) x];
-    final at = next.indexWhere((x) => x.createdAt.isBefore(m.createdAt));
-    next.insert(at == -1 ? next.length : at, m);
-    _messages = next;
-  }
-
-  Future<void> _onRemote(String id) async {
-    try {
-      final m = await _chat.fetchOne(id);
-      if (m == null || !mounted) return;
-      // An old message someone reacted to, further back than I have scrolled.
-      if (_messages.isNotEmpty && !_noMore && m.createdAt.isBefore(_messages.last.createdAt)) return;
-      setState(() {
-        _put(m);
-        _typing.remove(m.userId);
-      });
-      if (m.userId != _me) _markRead();
-    } catch (_) {
-      // The next load picks it up.
-    }
-  }
-
-  void _onState(String userId, DateTime? typingAt) {
-    if (!mounted || userId == _me) return;
-    if (typingAt != null && DateTime.now().difference(typingAt).abs() < const Duration(seconds: 7)) {
-      setState(() => _typing[userId] = DateTime.now());
-      _typingTick ??= Timer.periodic(const Duration(seconds: 2), (t) {
-        final now = DateTime.now();
-        setState(() => _typing.removeWhere((_, at) => now.difference(at) > const Duration(seconds: 6)));
-        if (_typing.isEmpty) {
-          t.cancel();
-          _typingTick = null;
-        }
-      });
-      return;
-    }
-    // Someone read the chat: update the ticks, once for a burst of these.
-    _refreshSoon?.cancel();
-    _refreshSoon = Timer(const Duration(milliseconds: 1200), () async {
-      try {
-        final feed = await _chat.feed();
-        if (mounted) setState(() => feed.forEach(_put));
-      } catch (_) {}
-    });
-  }
-
-  void _markRead() {
-    if (_messages.isNotEmpty && WidgetsBinding.instance.lifecycleState != AppLifecycleState.paused) {
-      unawaited(_chat.markRead(_messages.first.createdAt));
-    }
-  }
-
-  void _tell(String message) {
-    if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(message)));
-  }
-
-  Future<bool> _try(Future<void> Function() action, {String? done}) async {
-    try {
-      await action();
-      if (done != null) _tell(done);
-      return true;
-    } on FriendsException catch (e) {
-      _tell(e.message);
-      return false;
-    }
-  }
-
-  // ── Sending ──────────────────────────────────────────────────────────────
-
-  bool _hadText = false;
-  void _onTyped() {
-    final has = _text.text.trim().isNotEmpty;
-    if (has && _editing == null) _chat.typing();
-    if (has != _hadText) setState(() => _hadText = has);
-  }
-
-  Future<void> _deliver(_Outgoing o) async {
-    setState(() => o.error = null);
-    try {
-      final id = await o.send();
-      final sent = await _chat.fetchOne(id).catchError((_) => null);
-      if (!mounted) return;
-      setState(() {
-        _outgoing.remove(o);
-        if (sent != null) _put(sent);
-      });
-    } on FriendsException catch (e) {
-      if (mounted) setState(() => o.error = e.message);
-    }
-  }
-
-  /// Shows the message at once and sends it behind the scenes.
-  void _enqueue({
-    required String kind,
-    String? body,
-    int? durationMs,
-    required Future<String> Function(String? replyTo) send,
-  }) {
-    final reply = _replyingTo;
-    final o = _Outgoing(
-      FriendMessage(
-        id: 'sending-${DateTime.now().microsecondsSinceEpoch}',
-        userId: _me ?? '',
-        kind: kind,
-        createdAt: DateTime.now(),
-        body: body,
-        durationMs: durationMs,
-        replyToId: reply?.id,
-        replyAuthorName: reply == null ? null : _nameOf(reply),
-        replyBody: reply?.body,
-        replyKind: reply?.kind,
-      ),
-      () => send(reply?.id),
-    );
-    setState(() {
-      _outgoing.insert(0, o);
-      _replyingTo = null;
-      _firstUnreadId = null;
-    });
-    if (_scroll.hasClients) _scroll.jumpTo(0);
-    unawaited(_deliver(o));
-  }
-
-  Future<void> _sendText() async {
-    final body = _text.text.trim();
-    if (body.isEmpty) return;
-    ChurnTelemetryService.instance.recordButtonTap('friends_chat_send');
-    final editing = _editing;
-    if (editing != null) {
-      if (body != editing.body && !await _try(() => _chat.edit(editing.id, body))) return;
-      _stopEditing();
-      await _onRemote(editing.id);
-      return;
-    }
-    _text.clear();
-    _enqueue(kind: 'text', body: body, send: (reply) => _chat.sendText(body, replyToId: reply));
-  }
-
-  Future<void> _pickPhoto() async {
-    final source = await showModalBottomSheet<ImageSource>(
-      context: context,
-      showDragHandle: true,
-      builder: (sheet) => SafeArea(
-        child: Column(mainAxisSize: MainAxisSize.min, children: [
-          _action(Icons.photo_camera_outlined, 'Take a photo', () => Navigator.pop(sheet, ImageSource.camera)),
-          _action(Icons.photo_library_outlined, 'Choose from gallery', () => Navigator.pop(sheet, ImageSource.gallery)),
-        ]),
-      ),
-    );
-    if (source == null) return;
-    try {
-      final picked = await ImagePicker().pickImage(source: source, maxWidth: 1600, maxHeight: 1600, imageQuality: 80);
-      if (picked == null || !mounted) return;
-      final bytes = await picked.readAsBytes();
-      final ext = picked.name.split('.').last.toLowerCase();
-      if (!mounted) return;
-      final caption = _editing == null ? _text.text.trim() : '';
-      if (caption.isNotEmpty) _text.clear();
-      _enqueue(
-        kind: 'image',
-        body: caption.isEmpty ? null : caption,
-        send: (reply) => _chat.sendImage(bytes,
-            extension: const {'png', 'webp'}.contains(ext) ? ext : 'jpg',
-            caption: caption.isEmpty ? null : caption,
-            replyToId: reply),
-      );
-    } on PlatformException {
-      _tell('Allow camera or photo access in your phone\'s settings to send photos.');
-    }
-  }
-
-  // ── Voice ────────────────────────────────────────────────────────────────
-
-  /// [hold] is press-and-hold: let go to send, slide left to cancel. A tap
-  /// records hands-free, with buttons to delete or send.
-  Future<void> _startRecording({required bool hold}) async {
-    if (_recording) return;
-    ChurnTelemetryService.instance.recordButtonTap('friends_chat_mic');
-    _holding = hold;
-    _holdDrag = 0;
-    final recorder = _recorder ??= VoiceRecorder();
-    try {
-      await _player.stop();
-      if (!await recorder.allowed()) {
-        _tell('Allow the microphone in your phone\'s settings to send voice messages.');
-        return;
-      }
-      // The permission prompt interrupts a hold; do not record a released button.
-      if (!mounted || (hold && !_holding)) return;
-      await recorder.start();
-    } catch (e) {
-      debugPrint('Recording failed to start: $e');
-      _tell('The microphone could not be started.');
-      return;
-    }
+  void _onState(String chatId, String userId, DateTime? typingAt) {
     if (!mounted) return;
-    if (hold && !_holding) return recorder.cancel();
-    HapticFeedback.mediumImpact();
-    setState(() => _recording = true);
-    _recordTick = Timer.periodic(const Duration(milliseconds: 500), (_) {
-      if (recorder.elapsed >= FriendChatService.maxVoice) {
-        _finishRecording();
-      } else {
-        setState(() {});
+    // Being added to a group arrives here first.
+    if (!(_chats ?? const []).any((c) => c.id == chatId)) return _soon();
+    if (userId == _me || typingAt == null || DateTime.now().difference(typingAt).abs() > const Duration(seconds: 7)) return;
+    setState(() => _typing[chatId] = DateTime.now());
+    _typingTick ??= Timer.periodic(const Duration(seconds: 2), (t) {
+      final now = DateTime.now();
+      setState(() => _typing.removeWhere((_, at) => now.difference(at) > const Duration(seconds: 6)));
+      if (_typing.isEmpty) {
+        t.cancel();
+        _typingTick = null;
       }
     });
   }
 
-  void _endHold() {
-    if (!_holding) return;
-    _holding = false;
-    if (!_recording) return;
-    _holdDrag < -90 ? _cancelRecording() : _finishRecording();
+  Future<void> _open(FriendChat c) async {
+    ChurnTelemetryService.instance.recordButtonTap(c.isGroup ? 'friends_chat_open_group' : 'friends_chat_open_one');
+    await openFriendChat(context, c);
+    if (mounted) _load();
   }
 
-  Future<void> _cancelRecording() async {
-    _recordTick?.cancel();
-    if (!_recording) return;
-    setState(() => _recording = _holding = false);
-    HapticFeedback.lightImpact();
-    await _recorder?.cancel();
-  }
-
-  Future<void> _finishRecording() async {
-    _recordTick?.cancel();
-    if (!_recording) return;
-    setState(() => _recording = _holding = false);
-    try {
-      final clip = await _recorder?.stop();
-      if (!mounted) return;
-      if (clip == null || clip.durationMs < 700) {
-        _tell('Hold the mic a little longer to record.');
-        return;
-      }
-      _enqueue(
-        kind: 'voice',
-        durationMs: clip.durationMs,
-        send: (reply) => _chat.sendVoice(clip.bytes, durationMs: clip.durationMs, replyToId: reply),
-      );
-    } catch (e) {
-      debugPrint('Recording failed to finish: $e');
-      _tell('That recording could not be saved.');
-    }
-  }
-
-  // ── Message actions ──────────────────────────────────────────────────────
-
-  void _reply(FriendMessage m) {
-    if (_editing != null) _stopEditing();
-    setState(() => _replyingTo = m);
-    _focus.requestFocus();
-  }
-
-  void _startEditing(FriendMessage m) {
-    setState(() {
-      _replyingTo = null;
-      _editing = m;
-    });
-    _text.text = m.body ?? '';
-    _text.selection = TextSelection.collapsed(offset: _text.text.length);
-    _focus.requestFocus();
-  }
-
-  void _stopEditing() {
-    setState(() => _editing = null);
-    _text.clear();
-  }
-
-  Future<void> _react(FriendMessage m, String emoji) async {
-    final mine = m.reactions.where((r) => r.userId == _me).firstOrNull?.emoji;
-    if (await _try(() => _chat.react(m.id, mine == emoji ? null : emoji))) await _onRemote(m.id);
-  }
-
-  Future<void> _hide(FriendMessage m) async {
-    setState(() => _hidden = {..._hidden, m.id});
-    final prefs = await SharedPreferences.getInstance();
-    await prefs.setStringList(_hiddenKey, _hidden.toList());
-  }
-
-  Future<void> _report(FriendMessage m) async {
-    final reason = await showModalBottomSheet<String>(
-      context: context,
-      showDragHandle: true,
-      builder: (sheet) => SafeArea(
-        child: Column(mainAxisSize: MainAxisSize.min, children: [
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: AppSpacing.lg),
-            child: Text('Our team will see this message. ${_nameOf(m)} won\'t be told.', style: AppText.body),
-          ),
-          for (final r in const ['Spam or scam', 'Abuse or harassment', 'Inappropriate photo or voice message', 'Something else'])
-            _action(Icons.flag_outlined, r, () => Navigator.pop(sheet, r)),
-        ]),
-      ),
-    );
-    if (reason != null) await _try(() => _chat.report(m.id, reason), done: 'Reported. Our team will take a look.');
-  }
-
-  Future<void> _block(FriendMessage m) async {
-    final name = _nameOf(m);
-    final yes = await showDialog<bool>(
-      context: context,
-      builder: (dialog) => AlertDialog(
-        title: Text('Block $name?'),
-        content: const Text('You\'ll stop being friends and won\'t see each other\'s messages here. They won\'t be told.'),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(dialog, false), child: const Text('Cancel')),
-          TextButton(
-              onPressed: () => Navigator.pop(dialog, true),
-              child: Text('Block', style: TextStyle(color: AppColors.bear))),
-        ],
-      ),
-    );
-    if (yes == true) await _try(() => FriendsService.instance.block(m.userId), done: '$name is blocked.');
-  }
-
-  Future<void> _info(FriendMessage m) async {
-    final reads = _chat.reads(m.id);
-    await showModalBottomSheet<void>(
-      context: context,
-      showDragHandle: true,
-      isScrollControlled: true,
-      builder: (sheet) => SafeArea(
-        child: ConstrainedBox(
-          constraints: BoxConstraints(maxHeight: MediaQuery.sizeOf(sheet).height * 0.6),
-          child: FutureBuilder(
-            future: reads,
-            builder: (_, snap) {
-              if (snap.hasError) {
-                return const Padding(padding: EdgeInsets.all(AppSpacing.xl), child: Text('That could not be loaded.'));
-              }
-              final rows = snap.data;
-              if (rows == null) return const SizedBox(height: 120, child: Center(child: CircularProgressIndicator()));
-              return ListView(shrinkWrap: true, children: [
-                for (final (title, read) in const [('Read by', true), ('Not read yet', false)])
-                  if (rows.any((r) => r.read == read)) ...[
-                    Padding(
-                      padding: const EdgeInsets.fromLTRB(AppSpacing.lg, AppSpacing.sm, AppSpacing.lg, 4),
-                      child: Text(title, style: AppText.sectionLabel),
-                    ),
-                    for (final r in rows.where((r) => r.read == read))
-                      ListTile(
-                        leading: TitanAvatar(userId: r.userId, name: r.name),
-                        title: Text(r.name, style: AppText.bodyBold),
-                        trailing: Icon(read ? Icons.done_all_rounded : Icons.done_rounded,
-                            size: 18, color: read ? AppColors.goldMid : AppColors.ink4),
-                      ),
-                  ],
-              ]);
-            },
-          ),
-        ),
-      ),
-    );
-  }
-
-  Widget _action(IconData icon, String label, VoidCallback onTap, {bool danger = false}) => ListTile(
-        leading: Icon(icon, color: danger ? AppColors.bear : AppColors.ink3),
-        title: Text(label, style: AppFonts.sans(size: 15, color: danger ? AppColors.bear : AppColors.ink)),
-        onTap: onTap,
-      );
-
-  Future<void> _showActions(FriendMessage m) async {
-    HapticFeedback.mediumImpact();
-    final mine = m.userId == _me;
-    final myEmoji = m.reactions.where((r) => r.userId == _me).firstOrNull?.emoji;
-    await showModalBottomSheet<void>(
-      context: context,
-      showDragHandle: true,
-      isScrollControlled: true,
-      builder: (sheet) {
-        VoidCallback then(void Function() next) => () {
-              Navigator.pop(sheet);
-              next();
-            };
-        return SafeArea(
-          child: SingleChildScrollView(
-            child: Column(mainAxisSize: MainAxisSize.min, children: [
-              if (!m.isDeleted)
-                Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: AppSpacing.sm),
-                  child: Row(mainAxisAlignment: MainAxisAlignment.spaceEvenly, children: [
-                    for (final e in FriendChatService.emojis)
-                      Expanded(
-                        child: Semantics(
-                          button: true,
-                          selected: e == myEmoji,
-                          child: InkWell(
-                            borderRadius: BorderRadius.circular(AppRadius.pill),
-                            onTap: then(() => _react(m, e)),
-                            child: Container(
-                              height: 44,
-                              alignment: Alignment.center,
-                              decoration: BoxDecoration(
-                                  color: e == myEmoji ? AppColors.goldPale : null,
-                                  borderRadius: BorderRadius.circular(AppRadius.pill)),
-                              child: Text(e, style: const TextStyle(fontSize: 24)),
-                            ),
-                          ),
-                        ),
-                      ),
-                  ]),
-                ),
-              if (!m.isDeleted) _action(Icons.reply_rounded, 'Reply', then(() => _reply(m))),
-              if (!m.isDeleted && (m.body ?? '').isNotEmpty)
-                _action(Icons.copy_rounded, 'Copy text', then(() {
-                  Clipboard.setData(ClipboardData(text: m.body!));
-                  _tell('Copied.');
-                })),
-              if (mine && m.canEdit) _action(Icons.edit_outlined, 'Edit', then(() => _startEditing(m))),
-              if (mine && !m.isDeleted) _action(Icons.info_outline_rounded, 'Who has read this', then(() => _info(m))),
-              _action(Icons.visibility_off_outlined, 'Delete for me', then(() => _hide(m))),
-              if (mine && !m.isDeleted)
-                _action(Icons.delete_outline_rounded, 'Delete for everyone', then(() async {
-                  if (await _try(() => _chat.delete(m.id))) await _onRemote(m.id);
-                }), danger: true),
-              if (!mine) ...[
-                if (!m.isDeleted) _action(Icons.flag_outlined, 'Report', then(() => _report(m)), danger: true),
-                _action(Icons.block_rounded, 'Block ${_nameOf(m)}', then(() => _block(m)), danger: true),
-              ],
-            ]),
-          ),
-        );
-      },
-    );
-  }
-
-  Future<void> _showMute() async {
-    final muted = _summary.mutedUntil != null;
-    // A record, so "turn on" (null) and closing the sheet stay apart.
-    final choice = await showModalBottomSheet<(Duration?, String)>(
-      context: context,
-      showDragHandle: true,
-      builder: (sheet) => SafeArea(
-        child: Column(mainAxisSize: MainAxisSize.min, children: [
-          Text('Friends chat alerts', style: AppText.cardTitle),
-          Text(muted ? 'Muted' : 'You get an alert for every message', style: AppText.bodySmall),
-          if (muted)
-            _action(Icons.notifications_active_outlined, 'Turn alerts back on',
-                () => Navigator.pop(sheet, (null, 'Alerts are on.'))),
-          for (final (label, d) in const [
-            ('Mute for 8 hours', Duration(hours: 8)),
-            ('Mute for 1 week', Duration(days: 7)),
-            ('Mute always', Duration(days: 3650)),
-          ])
-            _action(Icons.notifications_off_outlined, label, () => Navigator.pop(sheet, (d, 'Muted. Messages still arrive here.'))),
-        ]),
-      ),
-    );
-    if (choice == null) return;
-    await _try(() async {
-      final until = await _chat.mute(choice.$1);
-      if (mounted) {
-        setState(() => _summary = FriendChatSummary(
-            friends: _summary.friends, unread: _summary.unread, requests: _summary.requests, mutedUntil: until));
-      }
-    }, done: choice.$2);
+  Future<void> _newGroup() async {
+    ChurnTelemetryService.instance.recordButtonTap('friends_chat_new_group');
+    final id = await Navigator.of(context).push(MaterialPageRoute<String>(builder: (_) => const PickFriendsScreen()));
+    if (!mounted) return;
+    await _load();
+    final made = _chats?.where((c) => c.id == id).firstOrNull;
+    if (made != null && mounted) await _open(made);
   }
 
   Future<void> _openFriends() async {
@@ -688,10 +136,6 @@ class _FriendsChatViewState extends State<FriendsChatView> with WidgetsBindingOb
     await Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => const FriendsScreen()));
     if (mounted) _load();
   }
-
-  // ── Drawing ──────────────────────────────────────────────────────────────
-
-  String _nameOf(FriendMessage m) => m.userId == _me ? 'You' : m.authorName;
 
   @override
   Widget build(BuildContext context) {
@@ -705,539 +149,118 @@ class _FriendsChatViewState extends State<FriendsChatView> with WidgetsBindingOb
             .push(MaterialPageRoute<void>(builder: (_) => const ConvertAccountScreen())),
       );
     }
-    if (_loading) return const Center(child: CircularProgressIndicator());
-    if (_error != null) {
-      return ErrorState(
-        message: 'We couldn\'t load your friends chat. Please try again.',
-        error: _error,
-        screen: 'friends_chat',
-        onRetry: () {
-          setState(() => _loading = true);
-          _load();
-        },
-      );
+    final chats = _chats;
+    if (chats == null) {
+      return _error == null
+          ? const Center(child: CircularProgressIndicator())
+          : ErrorState(
+              message: 'We couldn\'t load your chats. Please try again.', error: _error, screen: 'friends_chat', onRetry: _load);
     }
-    final visible = [for (final m in _messages) if (!_hidden.contains(m.id)) m];
-    final noFriends = _summary.friends == 0;
+    final groups = [for (final c in chats) if (c.isGroup) c];
+    final friends = [for (final c in chats) if (!c.isGroup) c];
     return Column(children: [
-      _header(),
+      _bar(canGroup: friends.isNotEmpty),
       Expanded(
-        child: visible.isEmpty && _outgoing.isEmpty
+        child: chats.isEmpty
             ? EmptyState(
                 icon: Icons.group_outlined,
-                title: noFriends ? 'Add friends to start chatting' : 'Say hello',
-                message: noFriends
-                    ? 'What you send here goes to all your friends, and only to them.'
-                    : 'Your messages here go to all your friends, and only to them.',
-                actionLabel: noFriends ? 'Add friends' : null,
-                onAction: noFriends ? _openFriends : null,
+                title: 'Add friends to start chatting',
+                message: 'Each friend gets a private chat here, and you can make groups.',
+                actionLabel: 'Add friends',
+                onAction: _openFriends,
               )
-            : Stack(children: [
-                _list(visible),
-                if (_awayFromEnd)
-                  Positioned(
-                    right: AppSpacing.md,
-                    bottom: AppSpacing.md,
-                    child: FloatingActionButton.small(
-                      heroTag: null,
-                      tooltip: 'Go to the newest message',
-                      backgroundColor: AppColors.pureWhite,
-                      foregroundColor: AppColors.ink2,
-                      onPressed: () => _scroll.animateTo(0,
-                          duration: const Duration(milliseconds: 250), curve: Curves.easeOut),
-                      child: const Icon(Icons.keyboard_arrow_down_rounded),
-                    ),
-                  ),
-              ]),
+            : RefreshIndicator(
+                onRefresh: _load,
+                child: ListView(
+                  physics: const AlwaysScrollableScrollPhysics(),
+                  padding: const EdgeInsets.only(bottom: AppSpacing.xl),
+                  children: [
+                    if (groups.isNotEmpty) ...[
+                      _heading(Icons.push_pin_rounded, 'Groups'),
+                      for (final c in groups) _row(c),
+                    ],
+                    if (friends.isNotEmpty) ...[
+                      _heading(null, 'Friends'),
+                      for (final c in friends) _row(c),
+                    ],
+                  ],
+                ),
+              ),
       ),
-      if (!noFriends) _composer(),
     ]);
   }
 
-  Widget _header() {
-    final typing = [for (final id in _typing.keys) _friendNames[id]].nonNulls.toList();
-    final n = _summary.friends;
-    return Container(
-      padding: const EdgeInsets.only(left: AppSpacing.lg),
-      decoration: BoxDecoration(color: AppColors.pureWhite, border: Border(bottom: BorderSide(color: AppColors.birch))),
-      child: Row(children: [
-        Expanded(
-          child: Text(
-            typing.isNotEmpty ? typingLabel(typing) : n == 0 ? 'Only friends can read this' : '$n friend${n == 1 ? '' : 's'}',
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: AppFonts.sans(size: 13, color: typing.isNotEmpty ? AppColors.bull : AppColors.ink3),
-          ),
-        ),
-        IconButton(
-          tooltip: _summary.mutedUntil == null ? 'Mute friends chat' : 'Friends chat is muted',
-          icon: Icon(_summary.mutedUntil == null ? Icons.notifications_active_outlined : Icons.notifications_off_rounded,
-              size: 20, color: _summary.mutedUntil == null ? AppColors.ink3 : AppColors.bear),
-          onPressed: _showMute,
-        ),
-        TextButton.icon(
-          onPressed: _openFriends,
-          icon: Badge(
-            isLabelVisible: _summary.requests > 0,
-            label: Text('${_summary.requests}'),
-            child: const Icon(Icons.group_add_outlined, size: 20),
-          ),
-          label: const Text('Friends'),
-        ),
-      ]),
-    );
-  }
-
-  Widget _list(List<FriendMessage> visible) {
-    return ListView.builder(
-      controller: _scroll,
-      reverse: true,
-      keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
-      padding: const EdgeInsets.symmetric(horizontal: AppSpacing.md, vertical: AppSpacing.sm),
-      itemCount: _outgoing.length + visible.length,
-      itemBuilder: (_, i) {
-        final o = i < _outgoing.length ? _outgoing[i] : null;
-        final m = o?.message ?? visible[i - _outgoing.length];
-        final olderAt = i + 1 - _outgoing.length;
-        final older = i + 1 < _outgoing.length
-            ? _outgoing[i + 1].message
-            : olderAt < visible.length
-                ? visible[olderAt]
-                : null;
-        final newDay = older == null || !DateUtils.isSameDay(older.createdAt, m.createdAt);
-        return Column(key: ValueKey(m.id), children: [
-          if (newDay) _chip(_dayLabel(m.createdAt)),
-          if (m.id == _firstUnreadId) _chip('New messages', strong: true),
-          _bubble(m, firstOfRun: newDay || older.userId != m.userId, outgoing: o),
-        ]);
-      },
-    );
-  }
-
-  Widget _chip(String label, {bool strong = false}) => Container(
-        margin: const EdgeInsets.symmetric(vertical: AppSpacing.sm),
-        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
-        decoration: BoxDecoration(
-            color: strong ? AppColors.goldPale : AppColors.birch.withValues(alpha: 0.6),
-            borderRadius: BorderRadius.circular(12)),
-        child: Text(label,
-            style: AppFonts.sans(size: 11, weight: FontWeight.w600, color: strong ? AppColors.goldDeep : AppColors.ink3)),
-      );
-
-  static String _dayLabel(DateTime at) {
-    final days = DateUtils.dateOnly(DateTime.now()).difference(DateUtils.dateOnly(at)).inDays;
-    if (days <= 0) return 'Today';
-    if (days == 1) return 'Yesterday';
-    return DateFormat(days < 7 ? 'EEEE' : 'd MMM yyyy').format(at);
-  }
-
-  Widget _bubble(FriendMessage m, {required bool firstOfRun, _Outgoing? outgoing}) {
-    final mine = m.userId == _me;
-    final body = m.body ?? '';
-    const r = Radius.circular(12), tail = Radius.circular(4);
-    final failed = outgoing?.error;
-
-    Widget bubble = GestureDetector(
-      onLongPress: outgoing == null ? () => _showActions(m) : null,
-      onTap: failed == null ? null : () => _retry(outgoing!),
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: AppSpacing.md, vertical: AppSpacing.sm),
-        constraints: BoxConstraints(maxWidth: MediaQuery.sizeOf(context).width * 0.76),
-        decoration: BoxDecoration(
-          color: mine ? AppColors.goldPale : AppColors.pureWhite,
-          border: Border.all(color: failed != null ? AppColors.bear : mine ? AppColors.goldBorder : AppColors.birch),
-          borderRadius:
-              BorderRadius.only(topLeft: r, topRight: r, bottomLeft: mine ? r : tail, bottomRight: mine ? tail : r),
-        ),
-        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          if (!mine && firstOfRun)
-            Padding(
-              padding: const EdgeInsets.only(bottom: 3),
-              child: Row(mainAxisSize: MainAxisSize.min, children: [
-                Flexible(
-                  child: Text(m.authorName,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: AppFonts.sans(size: 12.5, weight: FontWeight.w600, color: AppColors.goldMid)),
-                ),
-                if (m.authorIsAdmin) ...[
-                  const SizedBox(width: 5),
-                  Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
-                    decoration: AppCard.badge(AppColors.imperialGold),
-                    child: Text('ADMIN', style: AppText.badge.copyWith(fontSize: 8.5, color: Colors.white)),
-                  ),
-                ],
-                const SizedBox(width: 4),
-                PlanBadge(tier: m.authorTier, compact: true),
-              ]),
-            ),
-          if (m.replyToId != null && !m.isDeleted) _quote(m.replyAuthorName, m.replySnippet),
-          if (m.isDeleted)
-            Text(mine ? 'You deleted this message' : 'This message was deleted',
-                style: AppFonts.sans(size: 13, color: AppColors.ink4).copyWith(fontStyle: FontStyle.italic))
-          else if (outgoing != null && !m.isImage && m.isVoice)
-            _placeholder(Icons.mic_rounded, 'Voice message · ${clockLabel(Duration(milliseconds: m.durationMs ?? 0))}')
-          else if (outgoing != null && m.isImage)
-            _placeholder(Icons.photo_outlined, 'Photo')
-          else if (m.isImage && m.mediaPath != null)
-            _photo(m)
-          else if (m.isVoice && m.mediaPath != null)
-            VoiceMessageBubble(message: m, player: _player)
-          else if (m.kind != 'text')
-            _placeholder(Icons.system_update_outlined, 'Update the app to see this message'),
-          if (!m.isDeleted && body.isNotEmpty) _body(body),
-          const SizedBox(height: 2),
-          Row(mainAxisSize: MainAxisSize.min, children: [
-            Text(
-                failed != null
-                    ? 'Not sent · tap to retry'
-                    : '${m.editedAt != null && !m.isDeleted ? 'edited · ' : ''}${DateFormat('HH:mm').format(m.createdAt)}',
-                style: AppFonts.sans(size: 10.5, color: failed != null ? AppColors.bear : AppColors.ink4)),
-            if (mine && !m.isDeleted && failed == null) ...[
-              const SizedBox(width: 4),
-              _ticks(m, sending: outgoing != null),
-            ],
-          ]),
-        ]),
-      ),
-    );
-
-    if (m.reactions.isNotEmpty) {
-      bubble = Column(
-        crossAxisAlignment: mine ? CrossAxisAlignment.end : CrossAxisAlignment.start,
-        children: [bubble, _reactions(m)],
-      );
-    }
-
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 6),
-      child: SwipeToReply(
-        onReply: outgoing != null || m.isDeleted ? null : () => _reply(m),
-        child: mine
-            ? Align(alignment: Alignment.centerRight, child: bubble)
-            : Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                SizedBox(
-                  width: 36,
-                  child: firstOfRun
-                      ? Align(
-                          alignment: Alignment.topLeft,
-                          child: TitanAvatar(
-                              userId: m.userId,
-                              name: m.authorName,
-                              size: 30,
-                              onTap: () => openUserProfile(context, m.userId)),
-                        )
-                      : null,
-                ),
-                Flexible(child: bubble),
-              ]),
-      ),
-    );
-  }
-
-  Future<void> _retry(_Outgoing o) async {
-    final again = await showDialog<bool>(
-      context: context,
-      builder: (dialog) => AlertDialog(
-        title: const Text('Not sent'),
-        content: Text(o.error ?? ''),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(dialog, false), child: const Text('Delete')),
-          TextButton(onPressed: () => Navigator.pop(dialog, true), child: const Text('Try again')),
-        ],
-      ),
-    );
-    if (!mounted || again == null) return;
-    again ? unawaited(_deliver(o)) : setState(() => _outgoing.remove(o));
-  }
-
-  Widget _placeholder(IconData icon, String label) => Row(mainAxisSize: MainAxisSize.min, children: [
-        Icon(icon, size: 18, color: AppColors.ink4),
-        const SizedBox(width: 6),
-        Flexible(child: Text(label, style: AppText.body)),
-      ]);
-
-  Widget _ticks(FriendMessage m, {required bool sending}) {
-    final (icon, color, label) = sending
-        ? (Icons.schedule_rounded, AppColors.ink4, 'Sending')
-        : switch (m.readState) {
-            ReadState.sent => (Icons.done_rounded, AppColors.ink4, 'Sent'),
-            ReadState.readBySome => (Icons.done_all_rounded, AppColors.ink4, 'Read by ${m.readCount} of ${m.friendCount}'),
-            ReadState.readByAll => (Icons.done_all_rounded, AppColors.goldMid, 'Read by everyone'),
-          };
-    return Icon(icon, size: 14, color: color, semanticLabel: label);
-  }
-
-  Widget _reactions(FriendMessage m) => Padding(
-        padding: const EdgeInsets.only(top: 2),
-        child: Material(
-          color: AppColors.cream,
-          borderRadius: BorderRadius.circular(AppRadius.pill),
-          child: InkWell(
-            borderRadius: BorderRadius.circular(AppRadius.pill),
-            onTap: () => _showReactions(m),
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-              child: Text(
-                [for (final (e, n) in reactionCounts(m.reactions)) n > 1 ? '$e $n' : e].join('  '),
-                style: AppFonts.sans(size: 13, color: AppColors.ink2),
-              ),
-            ),
-          ),
-        ),
-      );
-
-  Future<void> _showReactions(FriendMessage m) => showModalBottomSheet<void>(
-        context: context,
-        showDragHandle: true,
-        builder: (sheet) => SafeArea(
-          child: ListView(shrinkWrap: true, children: [
-            for (final r in m.reactions)
-              ListTile(
-                leading: TitanAvatar(userId: r.userId, name: r.name),
-                title: Text(r.userId == _me ? 'You' : r.name, style: AppText.bodyBold),
-                subtitle: r.userId == _me ? const Text('Tap to remove') : null,
-                trailing: Text(r.emoji, style: const TextStyle(fontSize: 22)),
-                onTap: r.userId != _me
-                    ? null
-                    : () {
-                        Navigator.pop(sheet);
-                        _react(m, r.emoji);
-                      },
-              ),
-          ]),
-        ),
-      );
-
-  Widget _quote(String? author, String snippet) => Container(
-        margin: const EdgeInsets.only(top: 2, bottom: 4),
-        padding: const EdgeInsets.symmetric(horizontal: AppSpacing.sm, vertical: 4),
-        decoration: BoxDecoration(
-            color: AppColors.cream, border: Border(left: BorderSide(color: AppColors.goldMid, width: 3))),
-        child: _quoteText(author, snippet),
-      );
-
-  Widget _quoteText(String? author, String snippet) =>
-      Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
-        if (author != null)
-          Text(author,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: AppFonts.sans(size: 11.5, weight: FontWeight.w600, color: AppColors.goldMid)),
-        Text(snippet, maxLines: 1, overflow: TextOverflow.ellipsis, style: AppFonts.sans(size: 12, color: AppColors.ink3)),
-      ]);
-
-  Widget _body(String body) {
-    final style = AppFonts.sans(size: 14.5, color: AppColors.ink, height: 1.35);
-    final spans = <InlineSpan>[];
-    var end = 0;
-    for (final match in _link.allMatches(body)) {
-      final uri = Uri.tryParse(match[0]!);
-      if (uri == null) continue;
-      final tap = _links[match[0]!] ??= TapGestureRecognizer()
-        ..onTap = () => launchUrl(uri, mode: LaunchMode.externalApplication);
-      spans
-        ..add(TextSpan(text: body.substring(end, match.start)))
-        ..add(TextSpan(
-            text: match[0], recognizer: tap, style: TextStyle(color: AppColors.goldMid, decoration: TextDecoration.underline)));
-      end = match.end;
-    }
-    spans.add(TextSpan(text: body.substring(end)));
-    return Text.rich(TextSpan(style: style, children: spans));
-  }
-
-  Widget _photo(FriendMessage m) => FutureBuilder<String?>(
-        future: _chat.mediaUrl(m.mediaPath!),
-        builder: (_, snap) {
-          final url = snap.data;
-          if (url == null) {
-            return SizedBox(
-              width: 200,
-              height: 180,
-              child: Center(
-                child: snap.connectionState == ConnectionState.done
-                    ? Icon(Icons.broken_image_outlined, color: AppColors.ink4)
-                    : const CircularProgressIndicator(strokeWidth: 2),
-              ),
-            );
-          }
-          return Padding(
-            padding: const EdgeInsets.symmetric(vertical: 4),
-            child: Semantics(
-              button: true,
-              label: 'Photo from ${_nameOf(m)}',
-              child: GestureDetector(
-                onTap: () => ChatImageViewer.show(context,
-                    imageUrl: url, caption: m.body, authorName: _nameOf(m), timestamp: m.createdAt),
-                child: ClipRRect(
-                    borderRadius: BorderRadius.circular(AppRadius.sm), child: AppNetworkImage(url: url, height: 200)),
-              ),
-            ),
-          );
-        },
-      );
-
-  Widget _bar(IconData icon, Widget child, String closeLabel, VoidCallback onClose) => Container(
-        padding: const EdgeInsets.only(left: 14),
-        decoration: BoxDecoration(color: AppColors.goldPale, border: Border(bottom: BorderSide(color: AppColors.birch))),
+  Widget _bar({required bool canGroup}) => Container(
+        decoration: BoxDecoration(color: AppColors.pureWhite, border: Border(bottom: BorderSide(color: AppColors.birch))),
+        padding: const EdgeInsets.symmetric(horizontal: AppSpacing.sm),
         child: Row(children: [
-          Icon(icon, size: 16, color: AppColors.goldMid),
-          const SizedBox(width: AppSpacing.sm),
-          Expanded(child: child),
-          IconButton(tooltip: closeLabel, icon: Icon(Icons.close, size: 18, color: AppColors.ink4), onPressed: onClose),
-        ]),
-      );
-
-  Widget _composer() => SafeArea(
-        child: Container(
-          decoration: BoxDecoration(color: AppColors.pureWhite, border: Border(top: BorderSide(color: AppColors.birch))),
-          child: Column(mainAxisSize: MainAxisSize.min, children: [
-            if (_editing case final m?)
-              _bar(Icons.edit_outlined, _quoteText('Editing message', m.snippet), 'Cancel edit', _stopEditing),
-            if (_replyingTo case final m?)
-              _bar(Icons.reply_rounded, _quoteText('Replying to ${_nameOf(m)}', m.snippet), 'Cancel reply',
-                  () => setState(() => _replyingTo = null)),
-            Padding(
-              padding: const EdgeInsets.all(AppSpacing.sm),
-              child: Row(crossAxisAlignment: CrossAxisAlignment.end, children: [
-                Expanded(child: _recording ? _recordingBar() : _input()),
-                const SizedBox(width: AppSpacing.sm),
-                _sendOrMic(),
-              ]),
+          if (canGroup)
+            TextButton.icon(
+                onPressed: _newGroup, icon: const Icon(Icons.group_add_outlined, size: 20), label: const Text('New group')),
+          TextButton.icon(
+            onPressed: _openFriends,
+            icon: Badge(
+              isLabelVisible: _summary.requests > 0,
+              label: Text('${_summary.requests}'),
+              child: const Icon(Icons.person_add_alt_outlined, size: 20),
             ),
-          ]),
-        ),
-      );
-
-  Widget _input() {
-    OutlineInputBorder border(Color c, [double w = 1]) =>
-        OutlineInputBorder(borderRadius: BorderRadius.circular(22), borderSide: BorderSide(color: c, width: w));
-    return Row(crossAxisAlignment: CrossAxisAlignment.end, children: [
-      IconButton(
-        tooltip: 'Send a photo',
-        icon: Icon(Icons.image_outlined, color: AppColors.ink3),
-        onPressed: _editing != null ? null : _pickPhoto,
-      ),
-      Expanded(
-        child: TextField(
-          controller: _text,
-          focusNode: _focus,
-          minLines: 1,
-          maxLines: 5,
-          maxLength: 4000,
-          textCapitalization: TextCapitalization.sentences,
-          decoration: InputDecoration(
-            isDense: true,
-            counterText: '',
-            hintText: _editing != null ? 'Edit message' : 'Message your friends',
-            border: border(AppColors.birch),
-            enabledBorder: border(AppColors.birch),
-            focusedBorder: border(AppColors.goldMid, 1.5),
-            contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+            label: const Text('Friends'),
           ),
-        ),
-      ),
-    ]);
-  }
-
-  Widget _recordingBar() {
-    final elapsed = _recorder?.elapsed ?? Duration.zero;
-    return SizedBox(
-      height: 48,
-      child: Row(children: [
-        if (_holding)
-          const SizedBox(width: AppSpacing.md)
-        else
+          const Spacer(),
           IconButton(
-              tooltip: 'Delete recording',
-              icon: Icon(Icons.delete_outline_rounded, color: AppColors.bear),
-              onPressed: _cancelRecording),
-        Icon(Icons.fiber_manual_record_rounded, size: 12, color: AppColors.bear),
-        const SizedBox(width: 6),
-        Text(clockLabel(elapsed), style: AppFonts.mono(size: 14, color: AppColors.ink)),
-        const SizedBox(width: AppSpacing.md),
-        Expanded(
-          child: _holding
-              ? Text(_holdDrag < -90 ? 'Let go to cancel' : '‹ Slide to cancel',
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: AppFonts.sans(size: 13, color: _holdDrag < -90 ? AppColors.bear : AppColors.ink4))
-              : _LevelBars(level: _recorder!.level),
-        ),
-      ]),
-    );
-  }
-
-  Widget _sendOrMic() {
-    final mic = !_recording && !_hadText && _editing == null || _recording && _holding;
-    final button = IconButton.filled(
-      style: IconButton.styleFrom(
-          backgroundColor: AppColors.imperialGold, foregroundColor: Colors.white, fixedSize: const Size(48, 48)),
-      tooltip: mic ? 'Record a voice message' : _editing != null ? 'Save edit' : 'Send',
-      icon: Icon(mic
-          ? Icons.mic_rounded
-          : _editing != null
-              ? Icons.check_rounded
-              : Icons.arrow_upward_rounded),
-      onPressed: _recording ? _finishRecording : mic ? () => _startRecording(hold: false) : _sendText,
-    );
-    // Kept in the tree while holding, or the gesture would be lost mid-recording.
-    return GestureDetector(
-      onLongPressStart: mic ? (_) => _startRecording(hold: true) : null,
-      onLongPressMoveUpdate: mic
-          ? (d) {
-              if (_recording) setState(() => _holdDrag = d.offsetFromOrigin.dx);
-              _holdDrag = d.offsetFromOrigin.dx;
-            }
-          : null,
-      onLongPressEnd: mic ? (_) => _endHold() : null,
-      onLongPressCancel: mic ? () => _holding = _recording && _holding : null,
-      child: button,
-    );
-  }
-}
-
-/// Bars that follow the voice while recording.
-class _LevelBars extends StatefulWidget {
-  const _LevelBars({required this.level});
-  final Stream<double> level;
-
-  @override
-  State<_LevelBars> createState() => _LevelBarsState();
-}
-
-class _LevelBarsState extends State<_LevelBars> {
-  final List<double> _levels = List.filled(24, 0, growable: true);
-  late final StreamSubscription<double> _sub = widget.level.listen((v) => setState(() => _levels
-    ..removeAt(0)
-    ..add(v)));
-
-  @override
-  void initState() {
-    super.initState();
-    _sub;
-  }
-
-  @override
-  void dispose() {
-    _sub.cancel();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) => ExcludeSemantics(
-        child: Row(children: [
-          for (final v in _levels)
-            Expanded(
-              child: Center(
-                child: Container(
-                  width: 3,
-                  height: 4 + 24 * v,
-                  decoration: BoxDecoration(color: AppColors.goldMid, borderRadius: BorderRadius.circular(2)),
-                ),
-              ),
-            ),
+            tooltip: 'Chat rules',
+            icon: Icon(Icons.shield_outlined, size: 20, color: AppColors.ink3),
+            onPressed: () => ChatRules.show(context),
+          ),
         ]),
       );
+
+  Widget _heading(IconData? icon, String title) => Padding(
+        padding: const EdgeInsets.fromLTRB(AppSpacing.lg, AppSpacing.md, AppSpacing.lg, 2),
+        child: Row(children: [
+          if (icon != null) ...[Icon(icon, size: 13, color: AppColors.goldMid), const SizedBox(width: 5)],
+          Text(title, style: AppText.sectionLabel),
+        ]),
+      );
+
+  Widget _row(FriendChat c) {
+    final typing = _typing.containsKey(c.id);
+    final fresh = c.unread > 0;
+    return ListTile(
+      key: ValueKey(c.id),
+      leading: c.isGroup ? const GroupAvatar(size: 46) : TitanAvatar(userId: c.otherUserId, name: c.name, size: 46),
+      title: Text(c.name, maxLines: 1, overflow: TextOverflow.ellipsis, style: AppText.bodyBold.copyWith(fontSize: 15.5)),
+      subtitle: Text(
+        typing ? 'typing…' : c.preview(_me),
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
+        style: AppFonts.sans(
+            size: 13,
+            weight: fresh ? FontWeight.w600 : FontWeight.w400,
+            color: typing ? AppColors.bull : fresh ? AppColors.ink2 : AppColors.ink3),
+      ),
+      trailing: Column(mainAxisAlignment: MainAxisAlignment.center, crossAxisAlignment: CrossAxisAlignment.end, children: [
+        if (c.lastAt != null)
+          Text(chatTimeLabel(c.lastAt!),
+              style: AppFonts.sans(size: 11, color: fresh ? AppColors.goldMid : AppColors.ink4)),
+        const SizedBox(height: 4),
+        Row(mainAxisSize: MainAxisSize.min, children: [
+          if (c.isMuted) Icon(Icons.notifications_off_outlined, size: 15, color: AppColors.ink4, semanticLabel: 'Muted'),
+          if (c.tagged) ...[
+            const SizedBox(width: 4),
+            Icon(Icons.alternate_email_rounded, size: 16, color: AppColors.goldMid, semanticLabel: 'You were tagged'),
+          ],
+          if (fresh) ...[
+            const SizedBox(width: 4),
+            Badge(
+              backgroundColor: AppColors.imperialGold,
+              textColor: Colors.white,
+              label: Text(c.unread > 99 ? '99+' : '${c.unread}', semanticsLabel: '${c.unread} unread'),
+            ),
+          ],
+        ]),
+      ]),
+      onTap: () => _open(c),
+    );
+  }
 }
