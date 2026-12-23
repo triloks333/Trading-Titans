@@ -21,10 +21,10 @@ import '../../services/theme_service.dart';
 import '../../services/tour_service.dart';
 import '../../widgets/auth_kit.dart';
 import '../../widgets/legal_sheet.dart';
-import '../../widgets/profile_photo_sheet.dart';
 import '../../widgets/titan_avatar.dart';
 import 'chat_screen.dart';
 import 'convert_account_screen.dart';
+import 'edit_profile_screen.dart';
 import 'glossary_screen.dart';
 import 'notification_sounds_screen.dart';
 import 'notifications_screen.dart';
@@ -52,7 +52,7 @@ String locationSummary(CurrencyService c) {
 
 // ── Shared pieces ─────────────────────────────────────────────────────────────
 
-Widget _header(BuildContext context, String title, {bool theme = true}) => Container(
+Widget settingsHeader(BuildContext context, String title, {bool theme = true}) => Container(
       padding: const EdgeInsets.fromLTRB(AppSpacing.lg, 10, AppSpacing.lg, 10),
       decoration: BoxDecoration(border: Border(bottom: BorderSide(color: AppColors.birch))),
       child: Row(children: [
@@ -259,7 +259,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
     return Scaffold(
       body: SafeArea(
         child: Column(children: [
-          _header(context, 'Settings', theme: false),
+          settingsHeader(context, 'Settings', theme: false),
           Expanded(
             child: ListView(padding: const EdgeInsets.only(bottom: 24), children: [
               _caption('Appearance'),
@@ -317,10 +317,10 @@ class _SettingsScreenState extends State<SettingsScreen> {
               _caption('Account'),
               _group([
                 if (auth.user != null)
-                  _item(Icons.photo_camera_outlined, 'Profile photo',
-                      sub: 'Shown on leaderboards and in chat',
+                  _item(Icons.edit_outlined, 'Edit profile',
+                      sub: 'Photo, name, bio, phone number and email',
                       trailing: TitanAvatar(userId: auth.user!.id, name: auth.user!.name, size: 32),
-                      onTap: () => showProfilePhotoSheet(context)),
+                      onTap: () => openEditProfile(context)),
                 _item(Icons.mail_outline_rounded, 'Email',
                     sub: auth.isGuest ? 'Guest account' : email,
                     chevron: false,
@@ -522,7 +522,7 @@ class _PreferencesScreenState extends State<PreferencesScreen> {
     return Scaffold(
       body: SafeArea(
         child: Column(children: [
-          _header(context, 'Preferences', theme: false),
+          settingsHeader(context, 'Preferences', theme: false),
           Expanded(
             child: ListView(padding: const EdgeInsets.only(bottom: 20), children: [
               _section('App theme', null, [themeSegments(icons: true)]),

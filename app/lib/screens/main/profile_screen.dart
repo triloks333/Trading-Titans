@@ -24,6 +24,7 @@ import '../../models/challenge.dart';
 import '../../services/supabase_service.dart';
 import 'subscribe_screen.dart';
 import 'convert_account_screen.dart';
+import 'edit_profile_screen.dart';
 import 'challenges_screen.dart';
 import 'orders_screen.dart';
 import 'analytics_screen.dart';
@@ -185,6 +186,16 @@ onTap: () {
                   },
                 ),
               ]),
+              if (user != null && !auth.isGuest) ...[
+                const SizedBox(height: AppSpacing.md),
+                OutlinedButton.icon(
+                  key: const Key('edit_profile'),
+                  style: OutlinedButton.styleFrom(minimumSize: const Size.fromHeight(44)),
+                  onPressed: () => openEditProfile(context),
+                  icon: const Icon(Icons.edit_outlined, size: 18),
+                  label: const Text('Edit profile'),
+                ),
+              ],
               const SizedBox(height: AppSpacing.md),
               // 2 x 2 stats grid with hairline dividers.
               Container(

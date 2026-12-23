@@ -553,22 +553,7 @@ class _ChatScreenState extends State<ChatScreen> with SingleTickerProviderStateM
                     dense: true,
                     contentPadding: const EdgeInsets.symmetric(
                         horizontal: 14, vertical: 1),
-                    leading: CircleAvatar(
-                      radius: 14,
-                      backgroundColor: u.isAdmin
-                          ? AppColors.imperialGold.withValues(alpha: 0.2)
-                          : AppColors.violet.withValues(alpha: 0.15),
-                      child: Text(
-                        u.name.isNotEmpty ? u.name[0].toUpperCase() : 'T',
-                        style: GoogleFonts.ibmPlexSans(
-                          fontSize: 12,
-                          fontWeight: FontWeight.w700,
-                          color: u.isAdmin
-                              ? AppColors.imperialGold
-                              : AppColors.violet,
-                        ),
-                      ),
-                    ),
+                    leading: TitanAvatar(userId: u.id, name: u.name, size: 28),
                     title: Row(
                       children: [
                         Text(
@@ -1265,14 +1250,16 @@ class _ChatScreenState extends State<ChatScreen> with SingleTickerProviderStateM
       ),
     );
 
-    if (isMine) return Align(alignment: Alignment.centerRight, child: bubble);
     if (isAnnouncement) return bubble;
-    // Others: an initial avatar on the first message of a run, a gutter after.
-    return Row(crossAxisAlignment: CrossAxisAlignment.end, children: [
-      SizedBox(
-        width: 34,
-        child: showAuthor
-            ? Padding(
+    // A photo beside the first message of a run, a gutter after. Yours is on the right.
+    final photo = SizedBox(
+      width: 34,
+      child: previous?.userId == message.userId
+          ? null
+          : Align(
+              alignment: isMine ? Alignment.bottomRight : Alignment.bottomLeft,
+              heightFactor: 1,
+              child: Padding(
                 padding: const EdgeInsets.only(bottom: AppSpacing.sm),
                 child: TitanAvatar(
                   userId: message.userId,
@@ -1282,11 +1269,14 @@ class _ChatScreenState extends State<ChatScreen> with SingleTickerProviderStateM
                   textColor: message.authorIsAdmin ? Colors.white : null,
                   onTap: () => openUserProfile(context, message.userId),
                 ),
-              )
-            : null,
-      ),
-      Flexible(child: bubble),
-    ]);
+              ),
+            ),
+    );
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.end,
+      mainAxisAlignment: isMine ? MainAxisAlignment.end : MainAxisAlignment.start,
+      children: isMine ? [Flexible(child: bubble), photo] : [photo, Flexible(child: bubble)],
+    );
   }
 
   /// The name and one line of the message being answered.

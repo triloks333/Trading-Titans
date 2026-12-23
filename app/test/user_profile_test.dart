@@ -118,11 +118,12 @@ void main() {
     expect(ProfilePhotoService.readableFailure(const PostgrestException(message: 'duplicate key value violates "x"')), isNot(contains('duplicate')));
   });
 
-  testWidgets('the photo editor returns a 512 px JPEG of the middle, without hidden data', (tester) async {
+  /// Opens the editor on a wide picture (red, green, blue thirds), runs [adjust], and
+  /// returns the source and the photo it produced.
+  Future<(Uint8List, img.Image)> edit(WidgetTester tester, Future<void> Function() adjust) async {
     tester.view.physicalSize = const Size(390, 844);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
-    // A wide picture: red, then green in the middle third, then blue.
     final wide = img.Image(width: 900, height: 300);
     for (final p in wide) {
       p.setRgb(p.x < 300 ? 255 : 0, p.x >= 300 && p.x < 600 ? 255 : 0, p.x >= 600 ? 255 : 0);
@@ -146,6 +147,8 @@ void main() {
     await tester.pump(const Duration(seconds: 1));
     await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 500)));
     await tester.pump();
+    await adjust();
+    await tester.pump();
     await tester.tap(find.text('Use this photo'));
     await tester.runAsync(() async {
       for (var i = 0; i < 50 && result == null; i++) {
@@ -154,12 +157,58 @@ void main() {
       }
     });
     expect(result, isNotNull);
-    expect(String.fromCharCodes(result!), isNot(contains('SecretCamera')));
     final out = img.decodeJpg(result!)!;
     expect((out.width, out.height), (512, 512));
-    for (final (x, y) in [(20, 256), (256, 256), (490, 256)]) {
-      final c = out.getPixel(x, y);
-      expect(c.g > 200 && c.r < 60 && c.b < 60, isTrue, reason: 'at $x,$y: $c');
+    return (result!, out);
+  }
+
+  String colour(img.Image out, int x, int y) {
+    final c = out.getPixel(x, y);
+    return [if (c.r > 150) 'red', if (c.g > 150) 'green', if (c.b > 150) 'blue'].join('+');
+  }
+
+  testWidgets('the photo editor returns a 512 px JPEG of the middle, without hidden data', (tester) async {
+    final (bytes, out) = await edit(tester, () async {});
+    expect(String.fromCharCodes(bytes), isNot(contains('SecretCamera')));
+    for (final x in [20, 256, 490]) {
+      expect(colour(out, x, 256), 'green');
+    }
+  });
+
+  testWidgets('zooming out with the button brings the whole picture in', (tester) async {
+    final (_, out) = await edit(tester, () async {
+      for (var i = 0; i < 12; i++) {
+        await tester.tap(find.byTooltip('Zoom out'), warnIfMissed: false);
+        await tester.pump();
+      }
+      expect(tester.widget<IconButton>(find.widgetWithIcon(IconButton, Icons.zoom_out_rounded)).onPressed, isNull);
+    });
+    // A 3:1 picture that fits the circle is 512 * 3 / sqrt(10) = 486 px wide.
+    expect(colour(out, 60, 256), 'red');
+    expect(colour(out, 256, 256), 'green');
+    expect(colour(out, 452, 256), 'blue');
+  });
+
+  testWidgets('pinching in zooms out, and dragging stays inside the picture', (tester) async {
+    final (_, out) = await edit(tester, () async {
+      final middle = tester.getCenter(find.byKey(const Key('photo_crop_area')));
+      final a = await tester.startGesture(middle - const Offset(120, 0));
+      final b = await tester.startGesture(middle + const Offset(120, 0), pointer: 7);
+      for (var i = 0; i < 10; i++) {
+        await a.moveBy(const Offset(10, 0));
+        await b.moveBy(const Offset(-10, 0));
+        await tester.pump();
+      }
+      await a.up();
+      await b.up();
+      await tester.pump();
+    });
+    expect(colour(out, 60, 256), 'red');
+    expect(colour(out, 452, 256), 'blue');
+
+    final (_, dragged) = await edit(tester, () => tester.drag(find.byKey(const Key('photo_crop_area')), const Offset(3000, 0)));
+    for (final x in [5, 256, 505]) {
+      expect(colour(dragged, x, 256), 'red');
     }
   });
 }

@@ -9,8 +9,8 @@ grant select, insert, delete on storage.objects to authenticated;
 create function storage.foldername(name text) returns text[] language sql immutable as $$ select (string_to_array(name, '/'))[1:array_length(string_to_array(name, '/'), 1) - 1] $$;
 
 alter table public.profiles
-  add column phone text, add column wallet_balance numeric default 0, add column share_trades boolean default false,
-  add column login_streak integer default 0, add column last_login_date date;
+  add column if not exists phone text, add column if not exists wallet_balance numeric default 0, add column if not exists share_trades boolean default false,
+  add column if not exists login_streak integer default 0, add column if not exists last_login_date date;
 alter table public.profiles enable row level security;
 revoke all on public.profiles from authenticated;
 grant select on public.profiles to authenticated;
@@ -31,3 +31,8 @@ begin
   return v <= p_max;
 end $$;
 revoke all on function public.check_rate_limit(text, integer, integer) from public;
+
+-- Edit profile
+alter table public.profiles add column if not exists country_code text;
+create table auth.users (id uuid primary key, email text);
+create function public.chat_contains_link(p_text text) returns boolean language sql immutable as $$ select p_text ~* '(://|www\.|\.com)' $$;
