@@ -54,7 +54,7 @@ class ChurnTelemetryService {
     try {
       _prefs = await SharedPreferences.getInstance();
       await intel.load();
-      // Android 14+ reports screenshots through MainActivity (see ScreenCaptureCallback there).
+      // Android 14+ reports screenshots through MainActivity, iPhones through AppDelegate.
       const MethodChannel('tt/screen_capture').setMethodCallHandler((call) async {
         if (call.method == 'screenshot') recordScreenshot();
       });
@@ -206,8 +206,14 @@ class ChurnTelemetryService {
     } catch (_) {}
   }
 
-  /// The OS reported a screenshot (Android 14+).
-  void recordScreenshot() => intel.add('screenshot', {'screen': _currentScreenId});
+  /// Offers to share it; set by the ScreenshotShare widget.
+  VoidCallback? onScreenshot;
+
+  /// The OS reported a screenshot (Android 14+ and iPhones).
+  void recordScreenshot() {
+    intel.add('screenshot', {'screen': _currentScreenId});
+    onScreenshot?.call();
+  }
 
   /// A market quote fetch that failed.
   void recordQuoteFail(String source) => intel.add('quote_fail', {'source': source});

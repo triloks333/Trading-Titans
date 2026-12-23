@@ -71,6 +71,7 @@ dependencies:
   record: ^6.2.1
   audioplayers: ^6.7.1
   path_provider: ^2.1.5
+  share_plus: ^13.3.1
 
 dev_dependencies:
   flutter_test:
