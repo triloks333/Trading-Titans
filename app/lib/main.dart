@@ -25,6 +25,7 @@ import 'services/app_flags_service.dart';
 import 'services/plan_service.dart';
 import 'services/currency_service.dart';
 import 'services/supabase_service.dart';
+import 'services/chat_saver.dart';
 import 'services/churn_telemetry_service.dart';
 import 'services/pending_checkout.dart';
 import 'screens/auth/onboarding_screen.dart';
@@ -83,6 +84,8 @@ Future<void> _refreshSessionState() async {
   await PlanService.instance.refresh();
   await SupabaseService().touchLoginStreak();
   await SupabaseService().recordPlatform(platformTag());
+  // Last: it can take a while, and nothing on screen waits for it.
+  await ChatSaver.instance.run();
 }
 
 Future<void> _checkoutPaid() async {

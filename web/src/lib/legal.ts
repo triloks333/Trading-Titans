@@ -22,7 +22,7 @@
  * `accept_terms` RPC, so a mismatch would make it impossible to tell whether two
  * users accepted the same text.
  */
-export const TERMS_VERSION = 'September 2, 2026'
+export const TERMS_VERSION = 'December 23, 2026'
 
 export const LEGAL_LAST_UPDATED = TERMS_VERSION
 export const SUPPORT_EMAIL = 'support@thetradingtitans.com'
@@ -211,6 +211,8 @@ export const PRIVACY: LegalDoc = {
       bullets: [
         'Account: your email address and the display name you choose.',
         'Trading activity: your simulated orders, positions and balance history.',
+        'Chats in the app: the messages, photos and voice messages you send, and ' +
+          'any report you make about a message.',
         'Device: notification tokens, so we can tell you when an order fills.',
         'Consent: the date and revision of the terms you accepted.',
       ],
@@ -249,6 +251,10 @@ export const PRIVACY: LegalDoc = {
         'Data is stored with our hosting and database providers. Access is ' +
           'restricted per-user by database row-level security, so one account ' +
           'cannot read another\u2019s positions or balance.',
+        'Our servers hold about the last 30 days of chats. Older ones are ' +
+          'permanently deleted from them and stay only on the phones of the people ' +
+          'in that chat, so we cannot restore them. A message that was reported to ' +
+          'us is kept for up to 90 days after the report.',
       ],
     },
     {

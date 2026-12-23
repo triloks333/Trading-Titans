@@ -80,7 +80,7 @@ class _FriendsChatViewState extends State<FriendsChatView> with WidgetsBindingOb
   Future<void> _load() async {
     if (_isGuest) return;
     try {
-      final chats = await _chat.chats();
+      final chats = await _chat.chats(previews: true);
       final summary = await _chat.summary();
       if (!mounted) return;
       setState(() {

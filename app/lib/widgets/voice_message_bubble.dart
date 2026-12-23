@@ -60,7 +60,9 @@ class VoicePlayer extends ChangeNotifier {
       if (url == null || _gone) throw StateError('no link');
       // Recording can leave iOS on the quiet earpiece; this puts it back on the speaker.
       await p.setAudioContext(AudioContextConfig().build());
-      await p.play(UrlSource(url, mimeType: 'audio/mp4'));
+      await p.play(url.startsWith('file:')
+          ? DeviceFileSource(Uri.parse(url).toFilePath(), mimeType: 'audio/mp4')
+          : UrlSource(url, mimeType: 'audio/mp4'));
       await p.setPlaybackRate(speed);
       playing = true;
       return true;

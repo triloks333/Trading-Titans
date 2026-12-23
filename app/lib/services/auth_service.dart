@@ -15,6 +15,7 @@ import 'notification_service.dart';
 import 'firebase_service.dart';
 import 'analytics_service.dart';
 import 'churn_telemetry_service.dart';
+import 'chat_archive.dart';
 import 'profile_photo_service.dart';
 import 'diagnostics_service.dart';
 import 'package:firebase_analytics/firebase_analytics.dart';
@@ -709,6 +710,8 @@ class AuthService extends ChangeNotifier {
 
       // Invoke server RPC which cascades deletion
       await _supabase.client.rpc('delete_user_account');
+
+      await ChatArchive.instance.deleteAll(user.id);
 
       // Clear local preferences and state
       final prefs = await SharedPreferences.getInstance();

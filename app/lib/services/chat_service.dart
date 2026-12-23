@@ -5,6 +5,9 @@ import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
+import 'chat_archive.dart';
+import 'chat_saver.dart';
+
 /// One message in the public room.
 class ChatMessage {
   const ChatMessage({
@@ -24,6 +27,7 @@ class ChatMessage {
     this.replyAuthorName,
     this.replyBody,
     this.replyKind,
+    this.onlyOnPhone = false,
   });
 
   final String id;
@@ -58,6 +62,9 @@ class ChatMessage {
   final String? replyBody;
   final String? replyKind;
 
+  /// Too old for the server, which keeps 30 days; shown from this phone's copy.
+  final bool onlyOnPhone;
+
   /// Reads a row from `public.chat_feed`, which already carries the author's name
   /// and tier as flat columns.
   static ChatMessage fromRow(Map<String, dynamic> row) {
@@ -83,6 +90,7 @@ class ChatMessage {
       replyAuthorName: row['reply_author_name'] as String?,
       replyBody: row['reply_body'] as String?,
       replyKind: row['reply_kind'] as String?,
+      onlyOnPhone: row[ChatArchive.onlyOnPhone] == true,
     );
   }
 
@@ -194,20 +202,43 @@ class ChatService {
 
   static const String _view = 'chat_feed';
 
-  Future<List<ChatMessage>> loadRecent({DateTime? before}) async {
+  /// One page straight from the server, newest first. Throws when it cannot be read.
+  Future<List<ChatRow>> rows({DateTime? before}) async {
+    var query = _db.from(_view).select(_columns);
+    if (before != null) {
+      query = query.lt('created_at', before.toUtc().toIso8601String());
+    }
+    return query.order('created_at', ascending: false).limit(pageSize);
+  }
+
+  /// One page, newest first: from the server, then from this phone's copy once the
+  /// server has nothing older. Null when the server could not be reached.
+  Future<({List<ChatMessage> messages, bool more})?> page({DateTime? before}) async {
+    final uid = _db.auth.currentUser?.id;
     try {
-      var query = _db.from(_view).select(_columns);
-      if (before != null) {
-        query = query.lt('created_at', before.toUtc().toIso8601String());
+      var found = await rows(before: before);
+      var more = found.length == pageSize;
+      if (uid != null) {
+        found = await ChatArchive.instance.save(uid, ChatArchive.room, found);
+        ChatSaver.instance.mediaSoon(uid, found);
+        if (!more) {
+          final end = DateTime.tryParse('${found.lastOrNull?['created_at']}') ?? before ?? DateTime.now();
+          final saved = await ChatArchive.instance.older(uid, ChatArchive.room, before: end, limit: pageSize);
+          more = saved.length == pageSize;
+          found = [...found, ...saved];
+        }
       }
-      final rows = await query
-          .order('created_at', ascending: false)
-          .limit(pageSize);
-      final list = (rows as List)
-          .map((r) => ChatMessage.fromRow(Map<String, dynamic>.from(r as Map)))
-          .toList();
-      // Oldest first, which is the order the list renders in.
-      return list.reversed.toList();
+      return (messages: [for (final r in found) ChatMessage.fromRow(r)], more: more);
+    } catch (e) {
+      debugPrint('ChatService.page failed: $e');
+      return null;
+    }
+  }
+
+  /// The newest messages, oldest first.
+  Future<List<ChatMessage>> loadRecent() async {
+    try {
+      return [for (final r in (await rows()).reversed) ChatMessage.fromRow(r)];
     } catch (e) {
       debugPrint('ChatService.loadRecent failed: $e');
       return const [];
@@ -217,11 +248,15 @@ class ChatService {
   /// Fetches one message with its author, for a realtime insert that arrived
   /// without the join.
   Future<ChatMessage?> fetchOne(String id) async {
+    final uid = _db.auth.currentUser?.id;
     try {
       final row =
           await _db.from(_view).select(_columns).eq('id', id).maybeSingle();
       if (row == null) return null;
-      return ChatMessage.fromRow(Map<String, dynamic>.from(row as Map));
+      if (uid == null) return ChatMessage.fromRow(row);
+      final saved = await ChatArchive.instance.save(uid, ChatArchive.room, [row]);
+      ChatSaver.instance.mediaSoon(uid, saved);
+      return ChatMessage.fromRow(saved.first);
     } catch (e) {
       debugPrint('ChatService.fetchOne failed: $e');
       return null;
@@ -343,10 +378,13 @@ class ChatService {
     }
   }
 
-  /// A signed URL for private chat media. The bucket is deliberately not public,
-  /// so a link copied out of the app stops working.
+  /// The copy on this phone, or a signed URL. The bucket is deliberately not
+  /// public, so a link copied out of the app stops working.
   Future<String?> mediaUrl(String path) async {
     try {
+      final uid = _db.auth.currentUser?.id;
+      final saved = uid == null ? null : await ChatArchive.instance.mediaFile(uid, bucket, path);
+      if (saved != null) return '$saved';
       return await _db.storage.from(bucket).createSignedUrl(path, 60 * 60);
     } catch (e) {
       debugPrint('ChatService.mediaUrl failed: $e');
@@ -365,10 +403,17 @@ class ChatService {
     }
   }
 
+  /// Drops a message only this phone still has.
+  Future<void> forget(String messageId) async {
+    final uid = _db.auth.currentUser?.id;
+    if (uid != null) await ChatArchive.instance.forget(uid, ChatArchive.room, messageId);
+  }
+
   /// Admin only, enforced inside the RPC.
   Future<bool> deleteMessage(String messageId) async {
     try {
       await _db.rpc('delete_chat_message', params: {'p_message_id': messageId});
+      await forget(messageId);
       return true;
     } catch (e) {
       debugPrint('ChatService.deleteMessage failed: $e');
