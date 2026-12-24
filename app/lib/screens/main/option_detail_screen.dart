@@ -1,12 +1,16 @@
 import 'dart:async';
 import 'dart:math' as math;
 import 'package:flutter/material.dart';
+import '../../core/fo_symbol.dart';
+import '../../core/market_hours.dart';
+import '../../core/option_pricing.dart';
 import '../../core/theme.dart';
 import '../../core/money.dart';
 import '../../models/quote.dart';
 import '../../models/portfolio.dart';
 import '../../services/market_service.dart';
 import '../../services/churn_telemetry_service.dart';
+import '../../services/option_vol_service.dart';
 import '../../services/supabase_service.dart';
 import 'fullscreen_chart_screen.dart';
 import 'package:google_fonts/google_fonts.dart';
@@ -40,6 +44,19 @@ class _OptionDetailScreenState extends State<OptionDetailScreen> {
   Timer? _expiryTimer;
   bool _loading = true;
 
+  /// Price of the share or index, refreshed with the option's own.
+  late double _spot = widget.underlyingSpotPrice;
+
+  /// "WIPRO 29 Dec 205 CE". The raw symbol did not fit the title bar.
+  late final String _name = contractName(
+    underlying: widget.underlyingSymbol,
+    expiry: _expiry,
+    strike: (widget.optionData['strike_price'] as num?)?.toDouble(),
+    optionType: widget.optionData['option_type'] as String? ?? 'CE',
+  );
+
+  DateTime? get _expiry => DateTime.tryParse(widget.optionData['expiry_date'] as String? ?? '');
+
   // Chart view mode state
   ChartViewMode _chartViewMode = ChartViewMode.option;
 
@@ -51,7 +68,7 @@ class _OptionDetailScreenState extends State<OptionDetailScreen> {
   void initState() {
     super.initState();
     _initQuote();
-    _loadUserData();
+    _refreshData();
     _updateExpiryCountdown();
     // Poll updates if desired
     _pollTimer = Timer.periodic(const Duration(seconds: 4), (_) => _refreshData());
@@ -91,6 +108,48 @@ class _OptionDetailScreenState extends State<OptionDetailScreen> {
   }
 
   Future<void> _refreshData() async {
+    if (widget.market == 'stock' && _expiry != null) {
+      await _reprice();
+    } else {
+      await _refreshFromChain();
+    }
+    await _loadUserData();
+  }
+
+  /// Prices the contract off the live share price the way Portfolio and the order
+  /// engine do. The option chain function has a pricing of its own, so reading it
+  /// here made the price jump away from the one Portfolio showed.
+  Future<void> _reprice() async {
+    try {
+      await OptionVolService.ensure([widget.underlyingSymbol]);
+      final spot = await MarketService.quote(widget.underlyingSymbol, widget.market);
+      if (spot == null || spot.price <= 0 || !mounted) return;
+      final days = MarketHours.daysToExpiry(_expiry);
+      double mark(double s, double d) => OptionPricing.positionMark(
+            instrumentType: 'OPTION',
+            optionType: widget.optionData['option_type'] as String? ?? 'CE',
+            strike: (widget.optionData['strike_price'] as num?)?.toDouble() ?? 0,
+            spot: s,
+            daysToExpiry: d,
+            entryPrice: _quote!.price,
+            underlying: widget.underlyingSymbol,
+            expiry: _expiry,
+          );
+      final price = mark(spot.price, days);
+      final prev = mark(spot.previousClose > 0 ? spot.previousClose : spot.price, days + 1);
+      setState(() => _spot = spot.price);
+      _updateQuoteFromMap({
+        'symbol': _quote!.symbol,
+        'name': _quote!.name,
+        'price': price,
+        'previous_close': prev,
+        'change': price - prev,
+        'change_pct': prev > 0 ? (price - prev) / prev * 100 : 0.0,
+      });
+    } catch (_) {}
+  }
+
+  Future<void> _refreshFromChain() async {
     try {
       final data = await MarketService.getOptionChain(widget.underlyingSymbol, market: widget.market);
       if (data != null && mounted) {
@@ -113,7 +172,6 @@ class _OptionDetailScreenState extends State<OptionDetailScreen> {
         }
       }
     } catch (_) {}
-    await _loadUserData();
   }
 
   void _updateQuoteFromMap(Map<String, dynamic> opt) {
@@ -260,7 +318,7 @@ class _OptionDetailScreenState extends State<OptionDetailScreen> {
     }
 
     // Otherwise, estimate using Black-Scholes
-    final spot = widget.underlyingSpotPrice;
+    final spot = _spot;
     final strike = (opt['strike_price'] as num?)?.toDouble() ?? 0.0;
     final optionType = opt['option_type'] as String? ?? 'CE';
     final expiryStr = opt['expiry_date'] as String?;
@@ -378,13 +436,13 @@ class _OptionDetailScreenState extends State<OptionDetailScreen> {
     final opt = widget.optionData;
     final strikePrice = (opt['strike_price'] as num?)?.toDouble() ?? 0.0;
     final optionType = opt['option_type'] as String? ?? 'CE';
-    final expiryDate = opt['expiry_date'] as String? ?? '';
+    final expiryDate = (opt['expiry_date'] as String? ?? '').split('T').first;
     final openInterest = opt['open_interest'] ?? 0;
     final volume = opt['volume'] ?? 0;
 
     return Scaffold(
       appBar: AppBar(
-        title: Text(q.symbol),
+        title: FittedBox(fit: BoxFit.scaleDown, child: Text(_name)),
         backgroundColor: AppColors.parchment,
       ),
       body: SafeArea(
@@ -439,12 +497,12 @@ class _OptionDetailScreenState extends State<OptionDetailScreen> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text(q.name, style:       TextStyle(color: AppColors.ink4, fontSize: 13)),
+          Text('Estimated from the live ${widget.underlyingSymbol} price', style: TextStyle(color: AppColors.ink4, fontSize: 13)),
           const SizedBox(height: AppSpacing.sm),
           Text(Money.wallet(q.price, decimals: 2),
               style:       TextStyle(fontSize: 32, fontWeight: FontWeight.bold, color: AppColors.ink)),
           const SizedBox(height: AppSpacing.sm),
-          Row(children: [
+          Wrap(spacing: AppSpacing.sm, runSpacing: 6, crossAxisAlignment: WrapCrossAlignment.center, children: [
             Container(
               padding: const EdgeInsets.symmetric(horizontal: AppSpacing.sm, vertical: 6),
               decoration: BoxDecoration(
@@ -456,8 +514,7 @@ class _OptionDetailScreenState extends State<OptionDetailScreen> {
                 style: TextStyle(color: _changeColor),
               ),
             ),
-            const SizedBox(width: AppSpacing.sm),
-            Text('UNDERLYING: ${widget.underlyingSymbol} (${Money.wallet(widget.underlyingSpotPrice, decimals: 2)})', style:       TextStyle(color: AppColors.ink4, fontSize: 11)),
+            Text('UNDERLYING: ${widget.underlyingSymbol} (${Money.wallet(_spot, decimals: 2)})', style:       TextStyle(color: AppColors.ink4, fontSize: 11)),
           ]),
         ],
       ),
@@ -585,15 +642,15 @@ class _OptionDetailScreenState extends State<OptionDetailScreen> {
   Widget _buildChartCard(Quote q) {
     final isOptionMode = _chartViewMode == ChartViewMode.option;
     final activeSymbol = isOptionMode ? q.symbol : widget.underlyingSymbol;
-    final activeName = isOptionMode ? q.name : '${widget.underlyingSymbol} Spot';
+    final activeName = isOptionMode ? _name : '${widget.underlyingSymbol} Spot';
     final activeQuote = isOptionMode
         ? q
         : Quote(
             symbol: widget.underlyingSymbol,
             yfSymbol: widget.underlyingSymbol,
             name: activeName,
-            price: widget.underlyingSpotPrice,
-            previousClose: widget.underlyingSpotPrice,
+            price: _spot,
+            previousClose: _spot,
             change: 0.0,
             changePct: 0.0,
             currency: 'INR',
@@ -652,15 +709,15 @@ class _OptionDetailScreenState extends State<OptionDetailScreen> {
   Widget _buildViewChartButton(Quote q) {
     final isOptionMode = _chartViewMode == ChartViewMode.option;
     final activeSymbol = isOptionMode ? q.symbol : widget.underlyingSymbol;
-    final activeName = isOptionMode ? q.name : '${widget.underlyingSymbol} Spot';
+    final activeName = isOptionMode ? _name : '${widget.underlyingSymbol} Spot';
     final activeQuote = isOptionMode
         ? q
         : Quote(
             symbol: widget.underlyingSymbol,
             yfSymbol: widget.underlyingSymbol,
             name: activeName,
-            price: widget.underlyingSpotPrice,
-            previousClose: widget.underlyingSpotPrice,
+            price: _spot,
+            previousClose: _spot,
             change: 0.0,
             changePct: 0.0,
             currency: 'INR',
@@ -700,7 +757,7 @@ class _OptionDetailScreenState extends State<OptionDetailScreen> {
   }
 
   Widget _buildStatsCard(double strike, String optionType, String expiry, dynamic openInterest, dynamic volume) {
-    final spot = widget.underlyingSpotPrice;
+    final spot = _spot;
     final moneyness = _getMoneyness(spot, strike, optionType);
     final moneynessColor = _getMoneynessColor(moneyness);
     final moneynessBg = _getMoneynessBgColor(moneyness);
@@ -745,7 +802,7 @@ class _OptionDetailScreenState extends State<OptionDetailScreen> {
             ],
           ),
           const SizedBox(height: AppSpacing.md),
-          _statRow('Strike Price', Money.wallet(strike, decimals: 0)),
+          _statRow('Strike Price', Money.wallet(strike, decimals: strike == strike.roundToDouble() ? 0 : 2)),
           _divider(),
           _statRow('Option Type', optionType == 'CE' ? 'Call Option (CE)' : 'Put Option (PE)'),
           _divider(),

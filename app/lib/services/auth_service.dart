@@ -15,6 +15,8 @@ import 'notification_service.dart';
 import 'firebase_service.dart';
 import 'analytics_service.dart';
 import 'churn_telemetry_service.dart';
+import 'chat_archive.dart';
+import 'profile_photo_service.dart';
 import 'diagnostics_service.dart';
 import 'package:firebase_analytics/firebase_analytics.dart';
 import 'package:firebase_crashlytics/firebase_crashlytics.dart';
@@ -205,14 +207,12 @@ Version? _tryParseConfigVersion(String? raw) {
 ///   states that depend on it stay false.
 /// - `maintenance_mode` is true only when the value equals the literal "true".
 /// - `needsHardUpdate` = `localVersion < minSupported`.
-/// - `needsSoftUpdate` = `minSupported <= localVersion < latest` AND no active
-///   24h snooze (`nowTs - dismissedTs <= 24h` means snoozed).
+/// - `needsSoftUpdate` = `minSupported <= localVersion < latest`. Shows
+///   the optional Update button on Home; it never blocks.
 /// - `maintenanceMessage` is taken from config or '' (UI applies the default).
 EvaluationResult evaluateConfig(
   Map<String, String> config,
   Version localVersion,
-  int nowTs,
-  int? dismissedTs,
 ) {
   // Maintenance mode is true only for the exact literal "true".
   final needsMaintenanceMode = config['maintenance_mode'] == 'true';
@@ -236,14 +236,10 @@ EvaluationResult evaluateConfig(
     needsHardUpdate = localVersion < minSupportedVersion;
   }
 
-  // Soft update window: minSupported <= local < latest, no active 24h snooze.
+  // Soft update window: minSupported <= local < latest.
   var needsSoftUpdate = false;
   if (minSupportedVersion != null && latestVersion != null && hasUpdateUrl) {
-    final inWindow =
-        minSupportedVersion <= localVersion && localVersion < latestVersion;
-    final snoozed = dismissedTs != null &&
-        (nowTs - dismissedTs) <= const Duration(hours: 24).inMilliseconds;
-    needsSoftUpdate = inWindow && !snoozed;
+    needsSoftUpdate = minSupportedVersion <= localVersion && localVersion < latestVersion;
   }
 
   return EvaluationResult(
@@ -308,7 +304,7 @@ class AuthService extends ChangeNotifier {
   bool get isAuthenticated => _user != null;
 
   /// The `latest_version` the most recent successful config fetch reported.
-  /// Empty until that first fetch; only used to scope the snooze key.
+  /// Empty until that first fetch.
   String _latestVersion = '';
 
   /// The version on offer, for the update prompt's version chip.
@@ -318,23 +314,6 @@ class AuthService extends ChangeNotifier {
   /// config fetch. Shown as the "from" side of the update prompt's chip.
   String _installedVersion = '';
   String get installedVersion => _installedVersion;
-
-  /// Snooze key for the soft-update prompt, scoped to the version on offer.
-  ///
-  /// This used to be a single global key, which meant dismissing one release's
-  /// prompt also silenced the *next* release's for 24h — exactly wrong for a
-  /// hotfix. Keying by version means a newly published `latest_version` starts
-  /// with no snooze and is always announced.
-  String get _snoozeKey => 'soft_update_dismissed_time_$_latestVersion';
-
-  Future<void> dismissSoftUpdate() async {
-    _needsSoftUpdate = false;
-    notifyListeners();
-    try {
-      final prefs = await SharedPreferences.getInstance();
-      await prefs.setInt(_snoozeKey, DateTime.now().millisecondsSinceEpoch);
-    } catch (_) {}
-  }
 
   /// Re-runs the config fetch (10s timeout) + [evaluateConfig] and notifies
   /// listeners so the gating UI re-applies. Unlike [initialize], a failed or
@@ -370,35 +349,17 @@ class AuthService extends ChangeNotifier {
     }
   }
 
-  /// Reads the persisted soft-update dismissal timestamp (ms since epoch), or
-  /// null when none is stored / it cannot be read.
-  Future<int?> _readDismissedTimestamp() async {
-    try {
-      final prefs = await SharedPreferences.getInstance();
-      return prefs.getInt(_snoozeKey);
-    } catch (_) {
-      return null;
-    }
-  }
-
   /// Fetches `app_config` (with a 10s timeout) and runs the pure
-  /// [evaluateConfig] against the local version, the current time, and the
-  /// persisted snooze timestamp. Throws on fetch failure/timeout so callers
-  /// can apply their own fail-open vs. retain-last-known policy.
+  /// [evaluateConfig] against the local version. Throws on fetch failure or
+  /// timeout so callers can apply their own fail-open vs. retain-last-known
+  /// policy.
   Future<EvaluationResult> _fetchAndEvaluate() async {
     final localVersion = await _readLocalVersion();
     final config = await _supabase
         .getAppVersionConfig()
         .timeout(const Duration(seconds: 10));
-    // Must be set before the snooze is read: the key is scoped to this version.
     _latestVersion = config['latest_version'] ?? '';
-    final dismissedTs = await _readDismissedTimestamp();
-    return evaluateConfig(
-      config,
-      localVersion,
-      DateTime.now().millisecondsSinceEpoch,
-      dismissedTs,
-    );
+    return evaluateConfig(config, localVersion);
   }
 
   /// Copies an [EvaluationResult] onto the live gating state fields. Preserves
@@ -744,8 +705,13 @@ class AuthService extends ChangeNotifier {
       final user = _supabase.client.auth.currentUser;
       if (user == null) return;
 
+      // Stored files don't go with the account, so the photo is deleted first.
+      await ProfilePhotoService.deleteFiles();
+
       // Invoke server RPC which cascades deletion
       await _supabase.client.rpc('delete_user_account');
+
+      await ChatArchive.instance.deleteAll(user.id);
 
       // Clear local preferences and state
       final prefs = await SharedPreferences.getInstance();
@@ -956,6 +922,72 @@ class AuthService extends ChangeNotifier {
     } catch (e) {
       throw Exception(mapAuthException(e));
     }
+  }
+
+  // ── Edit profile ───────────────────────────────────────────────────────────
+
+  /// Whether this account signs in with an email and password. A Google or Apple
+  /// account's email belongs to that provider, so it can't be changed here.
+  bool get canChangeEmail {
+    final providers = _supabase.currentUser?.appMetadata['providers'];
+    return !isGuest && providers is List && providers.contains('email');
+  }
+
+  /// The new address waiting for its link to be opened, if any.
+  String? get pendingEmail {
+    final pending = _supabase.currentUser?.newEmail?.trim();
+    return pending == null || pending.isEmpty ? null : pending;
+  }
+
+  /// Saves name, bio and phone number. Throws an [Exception] with a message to show.
+  Future<void> updateProfile({required String name, required String bio, required String phone}) async {
+    try {
+      await _supabase.updateMyProfile(name: name, bio: bio, phone: phone);
+    } on PostgrestException catch (e) {
+      const mark = 'profile: ';
+      if (!e.message.startsWith(mark)) throw Exception("Your changes couldn't be saved. Please try again.");
+      final text = e.message.substring(mark.length);
+      throw Exception('${text[0].toUpperCase()}${text.substring(1)}.');
+    } catch (_) {
+      throw Exception("Your changes couldn't be saved. Check your connection and try again.");
+    }
+    await refreshUser();
+    await _forgetOldPhone();
+  }
+
+  /// The checkout also keeps the number on the phone and, in older versions, in the
+  /// sign-in record. Left alone, those copies would bring a changed number back.
+  Future<void> _forgetOldPhone() async {
+    final saved = _user?.phone ?? '';
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await (saved.isEmpty ? prefs.remove(SupabaseService.phonePrefKey) : prefs.setString(SupabaseService.phonePrefKey, saved));
+      if ((_supabase.currentUser?.userMetadata?['phone'] as String? ?? '') == saved) return;
+      await _supabase.client.auth.updateUser(UserAttributes(data: {'phone': saved}));
+    } catch (e) {
+      debugPrint('Old phone number not cleared: $e');
+    }
+  }
+
+  /// Asks for a new sign-in email. Nothing changes until the link sent to it is
+  /// opened, so a typo can't lock anyone out and nobody can take another's address.
+  Future<void> changeEmail(String email) async {
+    try {
+      await _supabase.client.auth.updateUser(
+        UserAttributes(email: email.trim()),
+        emailRedirectTo: AppConstants.authRedirectUrl,
+      );
+    } on AuthException catch (e) {
+      final m = e.message.toLowerCase();
+      throw Exception(e.code == 'email_exists' || m.contains('already been registered')
+          ? 'Another account already uses that email.'
+          : m.contains('rate limit') || m.contains('security purposes')
+              ? 'Too many emails sent. Please wait a few minutes and try again.'
+              : mapAuthException(e));
+    } catch (_) {
+      throw Exception("The email couldn't be sent. Check your connection and try again.");
+    }
+    notifyListeners();
   }
 
   Future<void> logout() async {

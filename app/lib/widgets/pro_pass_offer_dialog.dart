@@ -25,6 +25,8 @@ class ProPassOffer {
   static Future<void> maybeShow(BuildContext context) async {
     if (kIsWeb || Platform.isIOS) return;
     if (!context.read<AppFlagsService>().monetizationEnabled) return;
+    // The passes are sold in rupees only.
+    if (billedInUsd) return;
     final auth = context.read<AuthService>();
     if (auth.isGuest || auth.user == null) return;
 

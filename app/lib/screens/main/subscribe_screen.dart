@@ -21,6 +21,7 @@ import '../../services/theme_service.dart';
 import '../../widgets/auth_kit.dart';
 import '../../widgets/empty_state.dart';
 import '../../widgets/error_state.dart';
+import '../../services/pending_checkout.dart';
 import '../../services/churn_telemetry_service.dart';
 
 /// Plans and top-ups, presented with a clean segmented view.
@@ -48,7 +49,6 @@ class SubscribeScreen extends StatefulWidget {
 }
 
 class _SubscribeScreenState extends State<SubscribeScreen> {
-  static const String _phonePrefKey = 'tt_checkout_phone_v1';
 
   late Future<List<PlanOption>> _plans;
   late int _selectedTab;
@@ -170,13 +170,13 @@ class _SubscribeScreenState extends State<SubscribeScreen> {
   Future<void> _loadSavedPhone() async {
     try {
       final prefs = await SharedPreferences.getInstance();
-      final local = prefs.getString(_phonePrefKey)?.trim();
+      final local = prefs.getString(SupabaseService.phonePrefKey)?.trim();
       if (local != null && local.isNotEmpty && mounted) {
         setState(() => _savedPhone = local);
       }
       final remote = await SupabaseService().getSavedPhoneNumber();
       if (remote != null && remote.isNotEmpty) {
-        await prefs.setString(_phonePrefKey, remote);
+        await prefs.setString(SupabaseService.phonePrefKey, remote);
         if (mounted) setState(() => _savedPhone = remote);
       }
     } catch (_) {}
@@ -187,6 +187,7 @@ class _SubscribeScreenState extends State<SubscribeScreen> {
     try {
       _razorpay?.clear();
     } catch (_) {}
+    PendingCheckout.release();
     super.dispose();
   }
 
@@ -233,7 +234,10 @@ class _SubscribeScreenState extends State<SubscribeScreen> {
                     }),
                   );
                 }
-                final all = snapshot.data ?? const <PlanOption>[];
+                final all = [
+                  for (final p in snapshot.data ?? const <PlanOption>[])
+                    if (p.isSoldIn(billing)) p,
+                ];
                 final hasAnnual = all.any((p) => p.isSubscription && p.billingInterval == 'annual');
                 final interval = hasAnnual && _billingInterval == 'annual' ? 'annual' : 'monthly';
                 // The 7-day pass leads the list: the ₹1 first week while the account
@@ -577,6 +581,8 @@ class _SubscribeScreenState extends State<SubscribeScreen> {
   Widget _footer(PlanOption? p, Currency billing, PlanService plan) {
     final busy = p != null && _busySku == p.sku;
     final current = p != null && _isCurrent(p, plan);
+    // UPI only works in rupees; dollar orders are paid by card.
+    final byCard = billing == Currency.usd;
     return Container(
       padding: const EdgeInsets.fromLTRB(AppSpacing.lg, 12, AppSpacing.lg, 16),
       decoration: BoxDecoration(color: AppColors.pureWhite, border: Border(top: BorderSide(color: AppColors.birch))),
@@ -600,12 +606,15 @@ class _SubscribeScreenState extends State<SubscribeScreen> {
             onPressed: p == null || current || _busySku != null ? null : () => _openCheckout(p),
             icon: busy
                 ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
-                : const Icon(Icons.phone_android_rounded),
-            label: Text(current ? 'Current plan' : 'Pay with UPI'),
+                : Icon(byCard ? Icons.credit_card_rounded : Icons.phone_android_rounded),
+            label: Text(current ? 'Current plan' : byCard ? 'Pay by card' : 'Pay with UPI'),
           ),
         ),
         const SizedBox(height: 8),
-        Text('GPay · PhonePe · Paytm · any UPI app or card · secured by Razorpay',
+        Text(
+            byCard
+                ? 'Charged in US dollars · secured by Razorpay'
+                : 'GPay · PhonePe · Paytm · any UPI app or card · secured by Razorpay',
             textAlign: TextAlign.center, style: AppFonts.sans(size: 11, color: AppColors.ink4)),
       ]),
     );
@@ -787,6 +796,8 @@ class _SubscribeScreenState extends State<SubscribeScreen> {
           options['subscription_id'] = session.subscriptionId;
         }
 
+        // Survives Android restarting the app while the UPI app is in front.
+        await PendingCheckout.save(session);
         _razorpay!.open(options);
         return;
       }
@@ -808,6 +819,8 @@ class _SubscribeScreenState extends State<SubscribeScreen> {
       return;
     }
     final uri = Uri.parse(url);
+    // The browser has no listener; the result is picked up on return.
+    await PendingCheckout.save(session, live: false);
     bool launched = false;
     try {
       launched = await launchUrl(uri, mode: LaunchMode.externalApplication);
@@ -826,6 +839,7 @@ class _SubscribeScreenState extends State<SubscribeScreen> {
   Future<void> _handlePaymentSuccess(PaymentSuccessResponse response) async {
     final session = _activeSession;
     final product = _activeProduct;
+    PendingCheckout.complete();
     ChurnTelemetryService.instance.recordPaywallStep('purchase_success', sku: product?.sku);
     if (!mounted) return;
 
@@ -885,6 +899,8 @@ class _SubscribeScreenState extends State<SubscribeScreen> {
   }
 
   void _handlePaymentError(PaymentFailureResponse response) {
+    // UPI payments reported as cancelled have turned out paid, so ask the server.
+    PendingCheckout.failed();
     ChurnTelemetryService.instance.recordPaywallStep('purchase_failed', sku: _activeProduct?.sku, code: response.code);
     ChurnTelemetryService.instance.recordActionError('payment_failed');
     if (!mounted) return;
@@ -898,7 +914,7 @@ class _SubscribeScreenState extends State<SubscribeScreen> {
       return;
     }
     if (response.code == Razorpay.PAYMENT_CANCELLED) {
-      _tell('Payment cancelled. You have not been charged.');
+      _tell('Payment not completed. If money left your account, your purchase will be added automatically.');
       return;
     }
 

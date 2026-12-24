@@ -2,19 +2,29 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
-import '../../core/money.dart';
+import '../../core/market_hours.dart';
 import '../../core/theme.dart';
+import '../../services/contest_markets.dart';
 import '../../services/contest_service.dart';
-import '../../services/market_service.dart';
+import '../../widgets/contest_portfolio.dart';
+import '../../widgets/contest_trade_sheet.dart';
 import '../../widgets/error_state.dart';
+import '../../widgets/price_freshness_note.dart';
 import '../../widgets/skeleton.dart';
+import '../../widgets/titan_avatar.dart';
+import 'contest_market_screen.dart';
+import 'user_profile_screen.dart';
 
 /// The Titans Cup: header with countdown, join or your entry, then the
 /// leaderboard, your trades and the rules. Pushed on its own, or drawn inside
 /// the Compete tab with [embedded].
 class ContestScreen extends StatefulWidget {
-  const ContestScreen({super.key, this.api, this.embedded = false});
+  const ContestScreen({super.key, this.api, this.embedded = false, this.quoteLoader, this.listLoader});
   final ContestApi? api;
+
+  /// Replace the live price and instrument list sources in tests.
+  final CupQuoteLoader? quoteLoader;
+  final CupListLoader? listLoader;
 
   /// Drawn inside another screen (the Compete tab): no app bar of its own.
   final bool embedded;
@@ -36,6 +46,9 @@ class _ContestScreenState extends State<ContestScreen> {
   bool _joining = false;
   _Tab _tab = _Tab.board;
   Timer? _tick;
+  Timer? _reload;
+  int _loads = 0;
+  late final CupPrices _prices = CupPrices(loader: widget.quoteLoader)..addListener(_onPrices);
 
   Map<String, dynamic>? get _contest {
     final c = _current?['contest'];
@@ -54,36 +67,58 @@ class _ContestScreenState extends State<ContestScreen> {
     _tick = Timer.periodic(const Duration(minutes: 1), (_) {
       if (mounted) setState(() {});
     });
+    // Prices move between these; the server decides rank, fills and other players.
+    _reload = Timer.periodic(const Duration(seconds: 30), (_) {
+      final state = WidgetsBinding.instance.lifecycleState;
+      final visible = ModalRoute.of(context)?.isCurrent ?? true;
+      if (visible && (state == null || state == AppLifecycleState.resumed)) _load(silent: true);
+    });
+  }
+
+  void _onPrices() {
+    if (mounted) setState(() {});
   }
 
   @override
   void dispose() {
     _tick?.cancel();
+    _reload?.cancel();
+    _prices.dispose();
     super.dispose();
   }
 
-  Future<void> _load() async {
-    setState(() {
-      _loading = _current == null;
-      _error = null;
-    });
+  /// [silent] refreshes in the background: no spinner, and a failure keeps what is
+  /// already on screen.
+  Future<void> _load({bool silent = false}) async {
+    if (silent && _current == null) return;
+    final load = ++_loads;
+    if (!silent) {
+      setState(() {
+        _loading = _current == null;
+        _error = null;
+      });
+    }
     try {
       final current = await _api.current();
       final hasLive = current['contest'] is Map && (current['contest'] as Map)['id'] != null;
       final last = current['last_finished'] is Map ? (current['last_finished'] as Map)['id'] as String? : null;
-      final board = hasLive || last != null ? await _api.board(contestId: hasLive ? null : last) : <Map<String, dynamic>>[];
+      final board = hasLive || last != null ? await _api.board(contestId: hasLive ? null : last, limit: 500) : <Map<String, dynamic>>[];
       final portfolio = current['entry'] != null ? await _api.portfolio() : null;
-      final winners = hasLive && last != null ? await _lastWeekWinners(last) : const <Map<String, dynamic>>[];
-      if (!mounted) return;
+      final winners = silent ? _lastWinners : hasLive && last != null ? await _lastWeekWinners(last) : const <Map<String, dynamic>>[];
+      if (!mounted || load != _loads) return;
       setState(() {
         _current = current;
+        _error = null;
         _board = board;
         _portfolio = portfolio;
         _lastWinners = winners;
         _loading = false;
       });
+      _prices.watch([
+        for (final p in _positions) (symbol: p['symbol'] as String, market: p['market'] as String),
+      ]);
     } catch (e) {
-      if (!mounted) return;
+      if (!mounted || silent || load != _loads) return;
       setState(() {
         _error = e;
         _loading = false;
@@ -124,23 +159,83 @@ class _ContestScreenState extends State<ContestScreen> {
     ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(text)));
   }
 
-  Future<void> _openTrade({Map<String, dynamic>? position}) async {
+  // ── My entry at live prices ───────────────────────────────────────────────
+
+  static List<Map<String, dynamic>> _rows(Object? list) => [for (final x in (list as List? ?? const [])) Map<String, dynamic>.from(x as Map)];
+
+  List<Map<String, dynamic>> get _positions => _rows(_portfolio?['positions']);
+  List<Map<String, dynamic>> get _orders => _rows(_portfolio?['orders']);
+  double get _cash => ((_portfolio?['cash'] ?? _entry?['cash']) as num?)?.toDouble() ?? 0;
+
+  CupHolding _value(Map<String, dynamic> row) =>
+      CupHolding(row, quote: _prices.of(row['symbol'] as String, row['market'] as String), usdInr: cupUsdInr(_contest!));
+
+  /// Balance and return right now. The server's own figures until live prices are in.
+  ({double equity, double pct}) _standing(Map<String, dynamic> entry) {
+    final positions = _positions;
+    final start = (_contest?['starting_cash'] as num?)?.toDouble() ?? 0;
+    if (_portfolio == null || start <= 0 || positions.every((p) => _prices.of(p['symbol'] as String, p['market'] as String) == null)) {
+      return (equity: (entry['equity'] as num?)?.toDouble() ?? 0, pct: (entry['return_pct'] as num?)?.toDouble() ?? 0);
+    }
+    final equity = positions.fold(_cash, (sum, p) => sum + _value(p).value);
+    return (equity: equity, pct: (equity / start - 1) * 100);
+  }
+
+  // ── Trading ───────────────────────────────────────────────────────────────
+
+  bool get _canTrade => _entry != null && _entry!['disqualified'] != true;
+
+  Future<void> _browse() async {
     final contest = _contest;
-    final entry = _entry;
-    if (contest == null || entry == null) return;
-    final done = await showModalBottomSheet<bool>(
-      context: context,
-      isScrollControlled: true,
-      backgroundColor: AppColors.pureWhite,
-      shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(AppRadius.xl))),
-      builder: (_) => ContestTradeSheet(
+    if (contest == null || !_canTrade) return;
+    final traded = await Navigator.of(context).push<bool>(MaterialPageRoute(
+      builder: (_) => ContestMarketScreen(
         api: _api,
         contest: contest,
-        cash: (_portfolio?['cash'] as num?)?.toDouble() ?? (entry['cash'] as num?)?.toDouble() ?? 0,
-        position: position,
+        portfolio: _portfolio ?? {'cash': _cash},
+        listLoader: widget.listLoader,
+        quoteLoader: widget.quoteLoader,
+      ),
+    ));
+    if (traded == true) await _load();
+  }
+
+  Future<void> _trade(CupHolding h, {required bool sell}) async {
+    final contest = _contest;
+    if (contest == null || !_canTrade) return;
+    final filled = await showContestTradeSheet(
+      context,
+      api: _api,
+      contest: contest,
+      cash: _cash,
+      pair: (symbol: h.symbol, market: h.market),
+      name: h.quote?.name,
+      held: h.quantity,
+      sell: sell,
+      quoteLoader: widget.quoteLoader,
+    );
+    if (filled) await _load();
+  }
+
+  Future<void> _openHolding(Map<String, dynamic> row) async {
+    final contest = _contest!;
+    final side = await showModalBottomSheet<String>(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      showDragHandle: true,
+      backgroundColor: AppColors.pureWhite,
+      shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(AppRadius.xl))),
+      builder: (_) => CupHoldingSheet(
+        prices: _prices,
+        holding: () => _value(row),
+        orders: _orders,
+        cap: positionCap(contest),
+        canBuy: _canTrade,
+        canSell: _canTrade,
       ),
     );
-    if (done == true) await _load();
+    if (side != null && mounted) await _trade(_value(row), sell: side == 'sell');
   }
 
   @override
@@ -233,8 +328,20 @@ class _ContestScreenState extends State<ContestScreen> {
         Row(children: [
           _stat('Ends in', ends == null ? '–' : contestCountdown(ends.toLocal())),
           _stat('Players', '$entrants'),
-          _stat('Contest cash', Money.wallet((c['starting_cash'] as num?) ?? 0)),
+          _stat('Contest cash', cupMoney((c['starting_cash'] as num?) ?? 0)),
         ]),
+        if (cupPrize(c) case final prize?) ...[
+          const SizedBox(height: AppSpacing.md),
+          Divider(height: 1, color: AppColors.titanGold.withValues(alpha: 0.4)),
+          const SizedBox(height: AppSpacing.md),
+          Text("WINNER'S PRIZE", style: AppText.sectionLabel),
+          const SizedBox(height: 2),
+          Text('Finish #1 and your Cup profit is added to your wallet as virtual cash.', key: const Key('contest_prize'), style: AppText.body),
+          if ((prize.now ?? 0) > 0) ...[
+            const SizedBox(height: AppSpacing.xs),
+            Text('Worth ${cupMoney(prize.now!)} right now', key: const Key('contest_prize_now'), style: AppText.bodyBold),
+          ],
+        ],
       ]),
     );
   }
@@ -252,9 +359,14 @@ class _ContestScreenState extends State<ContestScreen> {
     final blocked = joinBlockedText(_current?['join_blocked_reason'] as String?);
     return _card(
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        Text('Everyone starts with the same ${Money.wallet((c['starting_cash'] as num?) ?? 0)}', style: AppText.bodyBold),
+        Text('Everyone starts with the same ${cupMoney((c['starting_cash'] as num?) ?? 0)}', style: AppText.bodyBold),
         const SizedBox(height: AppSpacing.xs),
-        Text('Your main wallet is not touched. Highest balance on Sunday night wins a badge and XP.', style: AppText.body),
+        Text(
+          cupPrize(c) == null
+              ? 'Your main wallet is not touched. Highest balance on Sunday night wins a badge and XP.'
+              : 'You cannot lose money from your main wallet. Highest balance on Sunday night wins the prize, a badge and XP.',
+          style: AppText.body,
+        ),
         if (((_current?['entrants'] as num?) ?? 0) > 0) ...[
           const SizedBox(height: AppSpacing.xs),
           Text(
@@ -280,7 +392,7 @@ class _ContestScreenState extends State<ContestScreen> {
   }
 
   Widget _myCard(Map<String, dynamic> c, Map<String, dynamic> e) {
-    final ret = (e['return_pct'] as num?)?.toDouble() ?? 0;
+    final (equity: equity, pct: ret) = _standing(e);
     return _card(
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         Row(children: [
@@ -288,7 +400,7 @@ class _ContestScreenState extends State<ContestScreen> {
             child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
               Text('YOUR CONTEST BALANCE', style: AppText.sectionLabel),
               const SizedBox(height: 2),
-              Text(Money.wallet((e['equity'] as num?) ?? 0), style: AppText.valueMed),
+              Text(cupMoney(equity), key: const Key('contest_equity'), style: AppText.valueMed),
             ]),
           ),
           Text(contestPct(ret), style: AppFonts.mono(size: 16, weight: FontWeight.w600, color: ret >= 0 ? AppColors.bull : AppColors.bear)),
@@ -300,7 +412,7 @@ class _ContestScreenState extends State<ContestScreen> {
           width: double.infinity,
           child: FilledButton.icon(
             key: const Key('contest_trade'),
-            onPressed: e['disqualified'] == true ? null : () => _openTrade(),
+            onPressed: _canTrade ? _browse : null,
             icon: const Icon(Icons.swap_vert_rounded),
             label: const Text('Trade'),
           ),
@@ -312,6 +424,7 @@ class _ContestScreenState extends State<ContestScreen> {
   Widget _winnersCard() {
     final last = _current?['last_finished'];
     final title = last is Map ? '${last['title'] ?? ''}' : '';
+    final prize = last is Map ? last['prize'] as num? : null;
     return _card(
       key: const Key('contest_winners'),
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -328,7 +441,15 @@ class _ContestScreenState extends State<ContestScreen> {
               }),
               const SizedBox(width: AppSpacing.sm),
               SizedBox(width: 28, child: Text('#${r['rank']}', style: AppFonts.mono(size: 13, weight: FontWeight.w600, color: AppColors.ink))),
-              Expanded(child: Text('${r['name'] ?? 'Titan'}${r['is_me'] == true ? ' (you)' : ''}', style: AppText.bodyBold, overflow: TextOverflow.ellipsis)),
+              TitanAvatar(userId: r['user_id'] as String?, name: r['name'] as String?, size: 28, onTap: _profileOf(r)),
+              const SizedBox(width: AppSpacing.sm),
+              Expanded(
+                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  Text('${r['name'] ?? 'Titan'}${r['is_me'] == true ? ' (you)' : ''}', style: AppText.bodyBold, overflow: TextOverflow.ellipsis),
+                  if (r['rank'] == 1 && prize != null)
+                    Text('Won ${cupMoney(prize)} for their wallet', key: const Key('contest_winner_prize'), style: AppText.bodySmall),
+                ]),
+              ),
               Text(contestPct(r['return_pct'] as num?), style: AppFonts.mono(size: 13, weight: FontWeight.w600, color: ((r['return_pct'] as num?) ?? 0) >= 0 ? AppColors.bull : AppColors.bear)),
             ]),
           ),
@@ -352,24 +473,47 @@ class _ContestScreenState extends State<ContestScreen> {
 
   List<Widget> _boardRows() {
     final ranked = _board.where((r) => r['rank'] != null).toList();
-    final me = _board.where((r) => r['is_me'] == true && r['rank'] == null).firstOrNull;
-    if (ranked.isEmpty && me == null) {
-      return [
+    final waiting = _board.where((r) => r['rank'] == null).toList();
+    final need = (_contest?['min_trades'] as num?)?.toInt() ?? 3;
+    return [
+      if (ranked.isEmpty)
         Padding(
-          padding: const EdgeInsets.all(AppSpacing.xl),
-          child: Text('Nobody is ranked yet. Players appear here after their third trade.', textAlign: TextAlign.center, style: AppText.body),
+          padding: const EdgeInsets.fromLTRB(AppSpacing.lg, AppSpacing.lg, AppSpacing.lg, AppSpacing.sm),
+          child: Text(
+            _contest == null ? 'Nobody was ranked this time.' : 'Nobody is ranked yet. Make $need trades to be the first.',
+            textAlign: TextAlign.center,
+            style: AppText.body,
+          ),
         ),
-      ];
-    }
-    return [for (final r in ranked) _boardRow(r), if (me != null) _boardRow(me)];
+      for (final r in ranked) _boardRow(r),
+      if (waiting.isNotEmpty) ...[
+        Padding(
+          padding: const EdgeInsets.fromLTRB(AppSpacing.lg, AppSpacing.lg, AppSpacing.lg, AppSpacing.xs),
+          child: Text(_contest == null ? 'NOT RANKED' : 'NOT RANKED YET · $need TRADES NEEDED', key: const Key('contest_waiting'), style: AppText.sectionLabel),
+        ),
+        for (final r in waiting) _boardRow(r),
+      ],
+    ];
+  }
+
+  /// Opens a player's profile. Null (not tappable) until the server sends who they are.
+  VoidCallback? _profileOf(Map<String, dynamic> r) {
+    final id = r['user_id'] as String?;
+    return id == null ? null : () => openUserProfile(context, id);
   }
 
   Widget _boardRow(Map<String, dynamic> r) {
     final rank = (r['rank'] as num?)?.toInt();
-    final ret = (r['return_pct'] as num?)?.toDouble() ?? 0;
     final isMe = r['is_me'] == true;
+    // My row matches my card above; everyone else is as the server last valued them.
+    final live = isMe && _entry != null ? _standing(_entry!) : null;
+    final ret = live?.pct ?? (r['return_pct'] as num?)?.toDouble() ?? 0;
+    final trades = (r['trades'] as num?)?.toInt() ?? 0;
+    final tradesText = trades == 1 ? '1 trade' : '$trades trades';
     final badge = badgeLabel(r['badge'] as String?);
-    return Container(
+    return InkWell(
+      onTap: _profileOf(r),
+      child: Container(
       color: isMe ? AppColors.goldPale : null,
       padding: const EdgeInsets.symmetric(horizontal: AppSpacing.lg, vertical: 10),
       child: Row(children: [
@@ -377,20 +521,23 @@ class _ContestScreenState extends State<ContestScreen> {
           width: 36,
           child: Text(rank == null ? '–' : '#$rank', style: AppFonts.mono(size: 13, weight: FontWeight.w600, color: rank != null && rank <= 3 ? AppColors.titanGold : AppColors.ink3)),
         ),
+        TitanAvatar(userId: r['user_id'] as String?, name: r['name'] as String?),
+        const SizedBox(width: AppSpacing.md),
         Expanded(
           child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
             Text(isMe ? '${r['name'] ?? 'Titan'} (you)' : '${r['name'] ?? 'Titan'}', style: AppText.bodyBold, overflow: TextOverflow.ellipsis),
             Text(
-              rank == null ? 'Not ranked yet · ${r['trades'] ?? 0} trades' : badge.isNotEmpty ? '$badge · ${r['trades']} trades' : '${r['trades']} trades',
+              badge.isNotEmpty ? '$badge · $tradesText' : tradesText,
               style: AppText.bodySmall,
             ),
           ]),
         ),
         Column(crossAxisAlignment: CrossAxisAlignment.end, children: [
           Text(contestPct(ret), style: AppFonts.mono(size: 14, weight: FontWeight.w600, color: ret >= 0 ? AppColors.bull : AppColors.bear)),
-          Text(Money.wallet((r['equity'] as num?) ?? 0), style: AppText.bodySmall),
+          Text(cupMoney(live?.equity ?? (r['equity'] as num?) ?? 0), style: AppText.bodySmall),
         ]),
       ]),
+      ),
     );
   }
 
@@ -399,56 +546,60 @@ class _ContestScreenState extends State<ContestScreen> {
     if (p == null) {
       return [Padding(padding: const EdgeInsets.all(AppSpacing.xl), child: Text('Join the contest to start trading.', textAlign: TextAlign.center, style: AppText.body))];
     }
-    final positions = [for (final x in (p['positions'] as List? ?? const [])) Map<String, dynamic>.from(x as Map)];
-    final orders = [for (final x in (p['orders'] as List? ?? const [])) Map<String, dynamic>.from(x as Map)];
+    final rows = _positions, orders = _orders;
+    final holdings = [for (final r in rows) _value(r)];
+    Widget label(String text) => Padding(
+          padding: const EdgeInsets.fromLTRB(AppSpacing.lg, AppSpacing.lg, AppSpacing.lg, AppSpacing.xs),
+          child: Text(text, style: AppText.sectionLabel),
+        );
     return [
-      _card(
-        child: Row(children: [
-          _stat('Cash', Money.wallet((p['cash'] as num?) ?? 0)),
-          _stat('Holdings', Money.wallet(((p['equity'] as num?) ?? 0) - ((p['cash'] as num?) ?? 0))),
-        ]),
-      ),
-      Padding(
-        padding: const EdgeInsets.fromLTRB(AppSpacing.lg, AppSpacing.lg, AppSpacing.lg, AppSpacing.xs),
-        child: Text('HOLDINGS', style: AppText.sectionLabel),
-      ),
-      if (positions.isEmpty)
-        Padding(padding: const EdgeInsets.symmetric(horizontal: AppSpacing.lg), child: Text('No holdings yet. Tap Trade to buy your first stock or coin.', style: AppText.body)),
-      for (final pos in positions)
-        ListTile(
-          title: Text('${pos['symbol']}', style: AppText.bodyBold),
-          subtitle: Text('${Money.quantity((pos['quantity'] as num?) ?? 0, market: pos['market'] as String?)} @ ${Money.wallet((pos['avg_price'] as num?) ?? 0, decimals: 2)}', style: AppText.bodySmall),
-          trailing: Column(mainAxisAlignment: MainAxisAlignment.center, crossAxisAlignment: CrossAxisAlignment.end, children: [
-            Text(Money.wallet((pos['value'] as num?) ?? 0), style: AppText.bodyBold),
-            Text(Money.signedWallet((pos['pnl'] as num?) ?? 0), style: AppFonts.mono(size: 12, color: ((pos['pnl'] as num?) ?? 0) >= 0 ? AppColors.bull : AppColors.bear)),
-          ]),
-          onTap: _entry?['disqualified'] == true ? null : () => _openTrade(position: pos),
+      CupSummaryCard(holdings: holdings, orders: orders, cash: _cash, startingCash: (_contest?['starting_cash'] as num?)?.toDouble() ?? 0),
+      const Padding(padding: EdgeInsets.fromLTRB(AppSpacing.lg, AppSpacing.sm, AppSpacing.lg, 0), child: PriceFreshnessNote()),
+      label('HOLDINGS · ${holdings.length}'),
+      if (holdings.isEmpty)
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: AppSpacing.lg),
+          child: Text('No holdings yet. Tap Trade to see every stock and coin you can buy.', style: AppText.body),
         ),
-      Padding(
-        padding: const EdgeInsets.fromLTRB(AppSpacing.lg, AppSpacing.lg, AppSpacing.lg, AppSpacing.xs),
-        child: Text('RECENT TRADES', style: AppText.sectionLabel),
-      ),
+      for (final (i, h) in holdings.indexed)
+        CupHoldingRow(
+          holding: h,
+          onOpen: () => _openHolding(rows[i]),
+          onBuy: _canTrade ? () => _trade(h, sell: false) : null,
+          onSell: _canTrade ? () => _trade(h, sell: true) : null,
+        ),
+      label('RECENT TRADES'),
       if (orders.isEmpty) Padding(padding: const EdgeInsets.symmetric(horizontal: AppSpacing.lg), child: Text('No trades yet.', style: AppText.body)),
-      for (final o in orders)
-        ListTile(
-          dense: true,
-          title: Text('${o['side'] == 'buy' ? 'Bought' : 'Sold'} ${Money.quantity((o['quantity'] as num?) ?? 0, market: o['market'] as String?)} ${o['symbol']}', style: AppText.body),
-          trailing: Text(Money.wallet((o['total'] as num?) ?? 0), style: AppText.bodySmall),
-        ),
+      for (final o in orders) CupTradeRow(order: o),
     ];
   }
 
   Widget _rules(Map<String, dynamic> c) {
-    final cash = Money.wallet((c['starting_cash'] as num?) ?? 0);
-    final markets = ((c['markets'] as List?) ?? const ['stock', 'crypto']).map((m) => m == 'stock' ? 'Indian stocks' : m == 'crypto' ? 'crypto' : '$m').join(' and ');
+    final cash = cupMoney((c['starting_cash'] as num?) ?? 0);
+    final markets = cupMarkets(c);
+    final names = [for (final m in markets) cupMarketName(m)];
+    final joined = names.length < 2 ? names.join() : '${names.sublist(0, names.length - 1).join(', ')} and ${names.last}';
+    final us = markets.contains(MarketHours.usStock);
+    final usHours = MarketHours.isUsDst() ? '19:00 to 01:30' : '20:00 to 02:30';
+    final minPrice = (c['min_price'] as num?) ?? 0;
+    final prize = cupPrize(c) != null;
     final lines = [
       'Free to join. Entries close Thursday at 11:59 PM, and the contest ends Sunday at midnight.',
-      'Everyone starts with the same $cash of contest cash. Your main wallet is never touched.',
-      'Trade $markets at live prices. Indian stocks trade only while the market is open.',
+      'Everyone starts with the same $cash of contest cash. ${prize ? 'Losses in the Cup never touch your main wallet.' : 'Your main wallet is never touched.'}',
+      'Trade $joined at live prices. Futures and options are not part of the Cup.',
+      'Indian stocks trade 09:15 to 15:30 IST on market days.${us ? ' US stocks trade $usHours IST on US market days.' : ''} Crypto never closes.',
+      if (us) 'US stocks are bought in rupees. The dollar rate is set once and stays the same all week, so only the share price moves your balance.',
+      if (minPrice > 0) 'You can only buy at ₹${cupQuantity(minPrice)} or more${us ? ' (\$${cupQuantity(minPrice)} for US stocks)' : ''}, because very cheap coins jump too much.',
       'One holding can be at most ${c['max_position_pct'] ?? 25}% of your starting cash.',
       'Each trade costs a ${((c['fee_bps'] as num?) ?? 10) / 100}% fee, and you get up to ${c['max_trades'] ?? 200} trades a week.',
-      'You need ${c['min_trades'] ?? 3} trades to be ranked. Highest balance wins.',
-      'Prizes are badges and XP only. There is no real money, entry fee or cash prize.',
+      'You need ${c['min_trades'] ?? 3} trades to be ranked. Everyone who joined is on the leaderboard, and the highest ranked balance wins.',
+      if (prize) ...[
+        'The winner gets the profit they made in the Cup added to their main wallet when the Cup ends. No profit, no prize.',
+        'If balances are equal, the player with fewer trades wins, then whoever joined first.',
+        'Everyone who is ranked gets a badge and XP.',
+        'All of it is virtual cash. There is no real money and no entry fee, and the prize does not count as trading profit in the League.',
+      ] else
+        'Prizes are badges and XP only. There is no real money, entry fee or cash prize.',
       'New accounts can join 24 hours after sign-up. One entry per person.',
     ];
     return _card(
@@ -461,179 +612,6 @@ class _ContestScreenState extends State<ContestScreen> {
               Expanded(child: Text(l, style: AppText.body)),
             ]),
           ),
-      ]),
-    );
-  }
-}
-
-/// Buy or sell one symbol with contest cash.
-class ContestTradeSheet extends StatefulWidget {
-  const ContestTradeSheet({super.key, required this.api, required this.contest, required this.cash, this.position});
-  final ContestApi api;
-  final Map<String, dynamic> contest;
-  final double cash;
-  final Map<String, dynamic>? position;
-
-  @override
-  State<ContestTradeSheet> createState() => _ContestTradeSheetState();
-}
-
-class _ContestTradeSheetState extends State<ContestTradeSheet> {
-  late String _market = widget.position?['market'] as String? ?? 'stock';
-  late String _side = widget.position == null ? 'buy' : 'sell';
-  String? _symbol;
-  String? _name;
-  double? _price;
-  bool _busy = false;
-  String? _error;
-  List<Map<String, dynamic>> _results = const [];
-  final _query = TextEditingController();
-  final _qty = TextEditingController();
-  Timer? _debounce;
-
-  List<String> get _markets => [for (final m in (widget.contest['markets'] as List? ?? const ['stock', 'crypto'])) '$m'];
-  int get _feeBps => (widget.contest['fee_bps'] as num?)?.toInt() ?? 10;
-
-  @override
-  void initState() {
-    super.initState();
-    final pos = widget.position;
-    if (pos != null) _pick(pos['symbol'] as String, pos['symbol'] as String);
-  }
-
-  @override
-  void dispose() {
-    _debounce?.cancel();
-    _query.dispose();
-    _qty.dispose();
-    super.dispose();
-  }
-
-  void _search(String q) {
-    _debounce?.cancel();
-    _debounce = Timer(const Duration(milliseconds: 350), () async {
-      if (q.trim().length < 2) return setState(() => _results = const []);
-      final r = await MarketService.search(q.trim(), _market);
-      if (mounted) setState(() => _results = r.take(8).toList());
-    });
-  }
-
-  Future<void> _pick(String symbol, String name) async {
-    setState(() {
-      _symbol = symbol;
-      _name = name;
-      _price = null;
-      _results = const [];
-      _error = null;
-    });
-    final q = await MarketService.quote(symbol, _market);
-    if (mounted) setState(() => _price = q?.price);
-  }
-
-  double? get _quantity => double.tryParse(_qty.text.trim());
-
-  Future<void> _submit() async {
-    final qty = _quantity;
-    if (_symbol == null || qty == null || qty <= 0) return;
-    setState(() {
-      _busy = true;
-      _error = null;
-    });
-    try {
-      await widget.api.order(symbol: _symbol!, market: _market, side: _side, quantity: qty);
-      if (mounted) Navigator.of(context).pop(true);
-    } catch (e) {
-      if (mounted) setState(() => _error = e.toString());
-    } finally {
-      if (mounted) setState(() => _busy = false);
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final qty = _quantity;
-    final price = _price;
-    final cost = price != null && qty != null ? buyCost(price, qty, feeBps: _feeBps) : null;
-    final held = (widget.position?['quantity'] as num?)?.toDouble();
-    return Padding(
-      padding: EdgeInsets.fromLTRB(AppSpacing.lg, AppSpacing.lg, AppSpacing.lg, MediaQuery.of(context).viewInsets.bottom + AppSpacing.lg),
-      child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
-        Text('Contest trade', style: AppText.cardTitle),
-        const SizedBox(height: AppSpacing.xs),
-        Text('Contest cash ${Money.wallet(widget.cash)}', style: AppText.bodySmall),
-        const SizedBox(height: AppSpacing.md),
-        if (widget.position == null) ...[
-          SegmentedButton<String>(
-            showSelectedIcon: false,
-            segments: [for (final m in _markets) ButtonSegment(value: m, label: Text(m == 'stock' ? 'Stocks' : m == 'crypto' ? 'Crypto' : m))],
-            selected: {_market},
-            onSelectionChanged: (s) => setState(() {
-              _market = s.first;
-              _symbol = null;
-              _price = null;
-              _results = const [];
-              _query.clear();
-            }),
-          ),
-          const SizedBox(height: AppSpacing.md),
-          TextField(
-            key: const Key('contest_search'),
-            controller: _query,
-            decoration: InputDecoration(hintText: _market == 'crypto' ? 'Search coins, e.g. BTC' : 'Search stocks, e.g. TCS'),
-            onChanged: _search,
-          ),
-          for (final r in _results)
-            ListTile(
-              dense: true,
-              title: Text('${r['symbol']}', style: AppText.bodyBold),
-              subtitle: Text('${r['name'] ?? ''}', style: AppText.bodySmall, overflow: TextOverflow.ellipsis),
-              onTap: () => _pick('${r['symbol']}', '${r['name'] ?? r['symbol']}'),
-            ),
-        ] else
-          SegmentedButton<String>(
-            showSelectedIcon: false,
-            segments: const [ButtonSegment(value: 'buy', label: Text('Buy more')), ButtonSegment(value: 'sell', label: Text('Sell'))],
-            selected: {_side},
-            onSelectionChanged: (s) => setState(() => _side = s.first),
-          ),
-        if (_symbol != null) ...[
-          const SizedBox(height: AppSpacing.md),
-          Row(children: [
-            Expanded(child: Text(_name ?? _symbol!, style: AppText.bodyBold, overflow: TextOverflow.ellipsis)),
-            Text(price == null ? 'Loading price…' : Money.wallet(price, decimals: 2), style: AppFonts.mono(size: 14, weight: FontWeight.w600, color: AppColors.ink)),
-          ]),
-          const SizedBox(height: AppSpacing.sm),
-          TextField(
-            key: const Key('contest_qty'),
-            controller: _qty,
-            keyboardType: TextInputType.numberWithOptions(decimal: _market == 'crypto'),
-            decoration: InputDecoration(
-              labelText: _market == 'crypto' ? 'Quantity (fractions allowed)' : 'Quantity (whole shares)',
-              helperText: held != null && _side == 'sell' ? 'You hold ${Money.quantity(held, market: _market)}' : 'Max one holding: ${Money.wallet(positionCap(widget.contest))}',
-            ),
-            onChanged: (_) => setState(() {}),
-          ),
-          if (cost != null) ...[
-            const SizedBox(height: AppSpacing.sm),
-            Text(
-              _side == 'buy' ? 'About ${Money.wallet(cost, decimals: 2)} including the ${_feeBps / 100}% fee' : 'About ${Money.wallet(price! * qty!, decimals: 2)} before the ${_feeBps / 100}% fee',
-              style: AppText.bodySmall,
-            ),
-          ],
-        ],
-        if (_error != null) ...[
-          const SizedBox(height: AppSpacing.sm),
-          Text(_error!, key: const Key('contest_error'), style: AppFonts.sans(size: 13, color: AppColors.bear)),
-        ],
-        const SizedBox(height: AppSpacing.lg),
-        SizedBox(
-          width: double.infinity,
-          child: FilledButton(
-            key: const Key('contest_submit'),
-            onPressed: _busy || _symbol == null || qty == null || qty <= 0 ? null : _submit,
-            child: Text(_busy ? 'Placing…' : _side == 'buy' ? 'Buy with contest cash' : 'Sell'),
-          ),
-        ),
       ]),
     );
   }

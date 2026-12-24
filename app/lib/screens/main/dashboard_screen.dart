@@ -18,6 +18,7 @@ import '../../services/analytics_service.dart';
 import '../../services/app_flags_service.dart';
 import '../../services/auth_service.dart';
 import '../../services/chat_service.dart';
+import '../../services/friend_chat_service.dart';
 import '../../services/currency_service.dart';
 import '../../services/nav_tab_service.dart';
 import '../../services/plan_service.dart';
@@ -26,6 +27,7 @@ import '../../services/theme_service.dart';
 import '../../widgets/auth_kit.dart';
 import '../../widgets/price_freshness_note.dart';
 import '../../widgets/home_cup_card.dart';
+import '../../widgets/home_update_card.dart';
 import '../../widgets/home_news_section.dart';
 import '../../widgets/muhurat_card.dart';
 import '../../widgets/skeleton.dart';
@@ -34,6 +36,7 @@ import '../../services/churn_telemetry_service.dart';
 import 'analytics_screen.dart';
 import 'autopsy_screen.dart';
 import 'chat_screen.dart';
+import 'convert_account_screen.dart';
 import 'first_trade_screen.dart';
 import 'muhurat_screen.dart' show istLabel;
 import 'news_list_screen.dart';
@@ -255,6 +258,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
   }
 
   Future<void> _loadExtras() async {
+    unawaited(FriendChatService.instance.refreshBadge());
     SupabaseService().listBlogPosts().then((posts) {
       if (mounted) setState(() => _news = posts.where((p) => p['published_at'] != null).toList());
     }).catchError((_) {});
@@ -347,6 +351,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
         bottom: false,
         child: Column(children: [
           _header(),
+          const HomeUpdateCard(),
           Expanded(
             child: RefreshIndicator(
               onRefresh: _load,
@@ -363,6 +368,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
                             child: PriceFreshnessNote(),
                           ),
                         _valueSection(user?.walletBalance ?? 0, user?.totalRealizedPnl ?? 0),
+                        if (context.watch<AuthService>().isGuest) _guestEmailCard(),
                         const HomeCupCard(),
                         if (_needsFirstTrade) _firstTradeCard(),
                         _quickActions(),
@@ -405,11 +411,15 @@ class _DashboardScreenState extends State<DashboardScreen> {
             ),
           ]),
         ),
-        _badged(AuthIconButton(icon: Icons.chat_bubble_outline_rounded, label: 'Titans Room chat', onTap: () {
-          ChurnTelemetryService.instance.recordButtonTap('home_header_titans_room_chat_btn');
-          _openChat();
-        }),
-            count: _newChats),
+        ValueListenableBuilder<int>(
+          valueListenable: FriendChatService.instance.badge,
+          builder: (_, fromFriends, _) =>
+              _badged(AuthIconButton(icon: Icons.chat_bubble_outline_rounded, label: 'Titans Room chat', onTap: () {
+            ChurnTelemetryService.instance.recordButtonTap('home_header_titans_room_chat_btn');
+            _openChat();
+          }),
+                  count: _newChats + fromFriends),
+        ),
         const SizedBox(width: 8),
         TitanShowcase(
           showcaseKey: _alertsKey,
@@ -640,6 +650,38 @@ class _DashboardScreenState extends State<DashboardScreen> {
     );
   }
 
+  /// Guests lose everything on uninstall; one card asks them to add an email.
+  Widget _guestEmailCard() => Padding(
+        padding: const EdgeInsets.fromLTRB(AppSpacing.lg, AppSpacing.md, AppSpacing.lg, 0),
+        child: Material(
+          color: AppColors.titanGoldSoft,
+          shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(AppRadius.lg), side: BorderSide(color: AppColors.titanGold)),
+          child: InkWell(
+            key: const Key('home_guest_email_card'),
+            borderRadius: BorderRadius.circular(AppRadius.lg),
+            onTap: () {
+              ChurnTelemetryService.instance.recordButtonTap('home_guest_add_email_card');
+              Navigator.of(context).push(MaterialPageRoute(builder: (_) => const ConvertAccountScreen()));
+            },
+            child: Padding(
+              padding: const EdgeInsets.all(AppSpacing.md),
+              child: Row(children: [
+                Icon(Icons.mark_email_unread_outlined, size: 26, color: AppColors.titanGold),
+                const SizedBox(width: AppSpacing.md),
+                Expanded(
+                  child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                    Text('Add your email to join the Titans Cup', style: AppText.bodyBold),
+                    Text('It also keeps your progress if you uninstall, and you get ₹1,100.', style: AppText.bodySmall),
+                  ]),
+                ),
+                Icon(Icons.chevron_right_rounded, color: AppColors.ink4),
+              ]),
+            ),
+          ),
+        ),
+      );
+
   Widget _quickActions() {
     final actions = <(IconData, String, VoidCallback)>[
       (Icons.search_rounded, 'Search', () => NavTabService.goToTab(NavTabService.trade)),
@@ -754,7 +796,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
   Widget _roomCard() {
     final m = _lastChat;
     final preview = m == null
-        ? 'Chat, support tickets & wishlist'
+        ? 'Room, friends chat & wishlist'
         : '${m.authorName ?? 'Titan'}: ${m.body?.trim().isNotEmpty == true ? m.body!.trim() : m.kind == 'voice' ? 'Voice note' : 'Photo'}';
     return _cardRow(
       onTap: () {

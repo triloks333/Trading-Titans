@@ -3,6 +3,7 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
+import '../../core/fo_symbol.dart';
 import '../../core/market_hours.dart';
 import '../../core/money.dart';
 import '../../core/option_pricing.dart';
@@ -13,12 +14,7 @@ import '../../widgets/auth_kit.dart';
 import '../../widgets/upgrade_sheet.dart';
 
 /// The underlying a position is written on, matching the portfolio screen.
-String underlyingOf(FoPosition p) =>
-    (p.instrumentType == 'OPTION' && p.symbol.contains('-'))
-    ? p.symbol.split('-').first
-    : (p.instrumentType == 'FUTURE' && p.symbol.contains(' '))
-    ? p.symbol.split(' ').first
-    : p.symbol;
+String underlyingOf(FoPosition p) => foUnderlying(p.symbol);
 
 /// Greeks and a "what if the market moves" panel over open F&O positions (Titan).
 ///
@@ -44,15 +40,16 @@ class _OptionsRiskScreenState extends State<OptionsRiskScreen> {
   double _movePct = 0;
   double _daysAhead = 0;
 
-  double _value(FoPosition p, double spot, double days) =>
-      p.instrumentType == 'FUTURE'
-      ? OptionPricing.futurePrice(spot: spot, daysToExpiry: days)
-      : OptionPricing.optionPremium(
-          optionType: p.optionType,
-          spot: spot,
-          strike: p.strikePrice,
-          daysToExpiry: days,
-        );
+  double _value(FoPosition p, double spot, double days) => OptionPricing.positionMark(
+        instrumentType: p.instrumentType,
+        optionType: p.optionType,
+        strike: p.strikePrice,
+        spot: spot,
+        daysToExpiry: days,
+        entryPrice: p.avgEntryPrice,
+        underlying: underlyingOf(p),
+        expiry: p.expiry,
+      );
 
   Greeks _greeks(FoPosition p, double spot, double days) {
     final units = (p.netQty * p.lotSize).toDouble();
@@ -63,6 +60,8 @@ class _OptionsRiskScreenState extends State<OptionsRiskScreen> {
       spot: spot,
       strike: p.strikePrice,
       daysToExpiry: days,
+      symbol: underlyingOf(p),
+      expiry: p.expiry,
     ).scale(units);
   }
 

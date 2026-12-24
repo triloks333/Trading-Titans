@@ -83,6 +83,7 @@ class _StrategyBuilderScreenState extends State<StrategyBuilderScreen> {
       strike: strike,
       daysToExpiry: _dte,
       symbol: widget.underlying,
+      expiry: DateTime.tryParse(widget.expiry),
     );
   }
 
@@ -152,6 +153,7 @@ class _StrategyBuilderScreenState extends State<StrategyBuilderScreen> {
       daysLeft,
       lot,
       symbol: widget.underlying,
+      expiry: DateTime.tryParse(widget.expiry),
     );
     final greeks = StrategyMath.greeks(
       _legs,
@@ -159,6 +161,7 @@ class _StrategyBuilderScreenState extends State<StrategyBuilderScreen> {
       _dte,
       lot,
       symbol: widget.underlying,
+      expiry: DateTime.tryParse(widget.expiry),
     );
 
     return Scaffold(
@@ -292,6 +295,7 @@ class _StrategyBuilderScreenState extends State<StrategyBuilderScreen> {
                               spot: widget.spot,
                               daysLeft: daysLeft,
                               symbol: widget.underlying,
+                              expiryDate: DateTime.tryParse(widget.expiry),
                               marker: whatIfSpot,
                               bull: AppColors.bull,
                               bear: AppColors.bear,
@@ -764,6 +768,8 @@ class _StrategyBuilderScreenState extends State<StrategyBuilderScreen> {
           strikePrice: l.strike,
           optionType: l.type,
           expiryDate: widget.expiry,
+          // Its own id: two equal legs are two orders, not a repeated tap.
+          clientOrderId: SupabaseService.newClientOrderId(),
         );
         placed++;
       } catch (e) {
@@ -798,6 +804,7 @@ class _PayoffPainter extends CustomPainter {
     required this.spot,
     required this.daysLeft,
     required this.symbol,
+    required this.expiryDate,
     required this.marker,
     required this.bull,
     required this.bear,
@@ -810,6 +817,7 @@ class _PayoffPainter extends CustomPainter {
   final int lot;
   final double spot, daysLeft, marker;
   final String symbol;
+  final DateTime? expiryDate;
   final Color bull, bear, line, grid, today;
 
   @override
@@ -823,7 +831,7 @@ class _PayoffPainter extends CustomPainter {
     ];
     final now = [
       for (final x in xs)
-        StrategyMath.pnlAt(legs, x, daysLeft, lot, symbol: symbol),
+        StrategyMath.pnlAt(legs, x, daysLeft, lot, symbol: symbol, expiry: expiryDate),
     ];
     var minY = [...expiry, ...now].reduce(math.min),
         maxY = [...expiry, ...now].reduce(math.max);

@@ -10,6 +10,7 @@ import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
+import 'package:mobile/core/currency.dart';
 import 'package:mobile/core/theme.dart';
 import 'package:mobile/screens/main/subscribe_screen.dart';
 import 'package:mobile/services/app_flags_service.dart';
@@ -29,9 +30,9 @@ Future<void> _loadFonts() async {
   }
 }
 
-PlanOption _p(String sku, String tier, String kind, String title, int paise, {int? was, double grant = 0, double stipend = 0}) => PlanOption(
-      sku: sku, tier: tier, kind: kind, title: title, pricePaise: paise, priceUsdCents: null,
-      billingInterval: kind == 'subscription' ? 'monthly' : null, cashGrant: grant, monthlyStipend: stipend, compareAtPaise: was,
+PlanOption _p(String sku, String tier, String kind, String title, int paise, {int? was, double grant = 0, double stipend = 0, int? usd, String interval = 'monthly'}) => PlanOption(
+      sku: sku, tier: tier, kind: kind, title: title, pricePaise: paise, priceUsdCents: usd,
+      billingInterval: kind == 'subscription' ? interval : null, cashGrant: grant, monthlyStipend: stipend, compareAtPaise: was,
     );
 
 final _catalogue = [
@@ -41,7 +42,13 @@ final _catalogue = [
   _p('topup_mini', 'free', 'topup', 'Mini Pack', 2900, grant: 5000),
 ];
 
-Future<void> _pump(WidgetTester tester) async {
+class _Abroad extends CurrencyService {
+  _Abroad() : super.forTesting();
+  @override
+  TradingLocation? get location => TradingLocation.outsideIndia;
+}
+
+Future<void> _pump(WidgetTester tester, {CurrencyService? currency, List<PlanOption>? catalogue}) async {
   tester.view.physicalSize = const Size(390, 844);
   tester.view.devicePixelRatio = 1;
   addTearDown(tester.view.reset);
@@ -50,10 +57,10 @@ Future<void> _pump(WidgetTester tester) async {
       ChangeNotifierProvider(create: (_) => AuthService()),
       ChangeNotifierProvider.value(value: ThemeService()),
       ChangeNotifierProvider.value(value: AppFlagsService.instance),
-      ChangeNotifierProvider.value(value: CurrencyService.instance),
+      ChangeNotifierProvider<CurrencyService>.value(value: currency ?? CurrencyService.instance),
       ChangeNotifierProvider.value(value: PlanService.instance),
     ],
-    child: MaterialApp(theme: AppTheme.darkTheme, home: SubscribeScreen(catalogue: _catalogue)),
+    child: MaterialApp(theme: AppTheme.darkTheme, home: SubscribeScreen(catalogue: catalogue ?? _catalogue)),
   ));
   await tester.pumpAndSettle();
 }
@@ -108,5 +115,18 @@ void main() {
     await tester.pump();
     expect(find.text('Plus Pack · one-time'), findsOneWidget);
     expect(find.textContaining('GPay · PhonePe'), findsOneWidget);
+  });
+
+  testWidgets('dollar accounts see only plans sold in dollars, paid by card', (tester) async {
+    AppFlagsService.instance.debugSetFlag('monetization_enabled', true);
+    await _pump(tester, currency: _Abroad(), catalogue: [
+      _p('pro_week', 'pro', 'subscription', 'Pro 7-day pass', 2900, interval: 'weekly'),
+      _p('pro_monthly', 'pro', 'subscription', 'Pro Monthly', 14900, usd: 200),
+    ]);
+    expect(find.text('Pro 7-day pass'), findsNothing, reason: 'the server refuses it in dollars');
+    expect(find.text('Pro Monthly · per month'), findsOneWidget);
+    expect(find.text('Pay by card'), findsOneWidget);
+    expect(find.text('Pay with UPI'), findsNothing);
+    expect(find.textContaining('GPay'), findsNothing);
   });
 }

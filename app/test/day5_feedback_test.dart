@@ -80,7 +80,7 @@ void main() {
       expect(loss, contains('· loss '));
 
       final pending = orderConfirmationText(_order(status: 'pending'), isBuy: true, symbol: 'NSE:RELIANCE');
-      expect(pending, 'Buy order for 10 RELIANCE is placed. It fills when the market and your price allow.');
+      expect(pending, 'Buy order for 10 RELIANCE is placed. It waits until it fills or you cancel it.');
     });
   });
 

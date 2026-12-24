@@ -3,9 +3,8 @@ import 'app_constants.dart';
 
 /// Decides when to ask the user to rate the app on the Play Store.
 ///
-/// State is device-local (SharedPreferences), mirroring the soft-update snooze
-/// in `AuthService.dismissSoftUpdate()`. Two facts are persisted: whether the
-/// user has already been sent to the store, and when they last chose
+/// State is device-local (SharedPreferences). Two facts are persisted: whether
+/// the user has already been sent to the store, and when they last chose
 /// "Remind me later".
 ///
 /// ponytail: "rated" means "tapped Rate now" — Play gives no callback telling

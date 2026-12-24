@@ -339,6 +339,11 @@ class PlanOption {
           ? Currency.usd
           : Currency.inr;
 
+  /// Whether an account billed in [billing] can buy this. `create-payment-order`
+  /// refuses a dollar account any SKU without a dollar price (the 7-day passes),
+  /// so those must not be offered to it.
+  bool isSoldIn(Currency billing) => billing != Currency.usd || priceUsdCents != null;
+
   /// The amount charged, in minor units of [chargedIn].
   int chargedMinor(Currency billing) =>
       chargedIn(billing) == Currency.usd ? priceUsdCents! : pricePaise;

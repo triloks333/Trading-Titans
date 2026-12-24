@@ -10,8 +10,9 @@ end $$;
 grant execute on function pg_temp.expect_error(text,text) to public;
 
 delete from contests;
-insert into contests (id, slug, title, starts_at, ends_at, join_closes_at)
-values ('00000000-0000-0000-0000-0000000000c1', 'TEST', 'Titans Cup · Test', now() - interval '1 hour', now() + interval '5 days', now() + interval '1 day');
+insert into contests (id, slug, title, starts_at, ends_at, join_closes_at, markets, min_price)
+values ('00000000-0000-0000-0000-0000000000c1', 'TEST', 'Titans Cup · Test', now() - interval '1 hour', now() + interval '5 days', now() + interval '1 day', array['stock','crypto'], 0);
+insert into instruments values ('NSE:RELIANCE-EQ','Reliance','stock','EQUITY',true);
 
 insert into profiles (id, email, name, created_at, is_admin) values
  ('00000000-0000-0000-0000-000000000001','a@x.com','Asha', now()-interval '3 days', false),
@@ -60,7 +61,7 @@ select pg_temp.expect_error($q$select contest_execute_order('00000000-0000-0000-
 select pg_temp.expect_error($q$select contest_execute_order('00000000-0000-0000-0000-000000000001','BTC','crypto','sell',0.05)$q$, '%cannot sell%');
 select pg_temp.expect_error($q$select contest_execute_order('00000000-0000-0000-0000-000000000001','STALE','crypto','buy',1)$q$, '%out of date%');
 select pg_temp.expect_error($q$select contest_execute_order('00000000-0000-0000-0000-000000000001','NOPE','crypto','buy',1)$q$, '%No price%');
-select pg_temp.expect_error($q$select contest_execute_order('00000000-0000-0000-0000-000000000001','AAPL','us_stock','buy',1)$q$, '%trades stock and crypto only%');
+select pg_temp.expect_error($q$select contest_execute_order('00000000-0000-0000-0000-000000000001','AAPL','us_stock','buy',1)$q$, '%trades Indian stocks and crypto only%');
 select pg_temp.expect_error($q$select contest_execute_order('00000000-0000-0000-0000-000000000001','RELIANCE','stock','buy',1.5)$q$, '%whole shares%');
 select pg_temp.expect_error($q$select contest_execute_order('00000000-0000-0000-0000-000000000006','BTC','crypto','buy',0.01)$q$, '%Join this week%');
 select pg_temp.expect_error($q$select contest_execute_order('00000000-0000-0000-0000-000000000001','BTC','crypto','short',1)$q$, '%buy or sell%');

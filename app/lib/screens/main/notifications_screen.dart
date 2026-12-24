@@ -3,19 +3,24 @@ import 'package:flutter/material.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import '../../core/app_constants.dart';
 import '../../core/theme.dart';
+import '../../services/friend_chat_service.dart';
 import '../../services/theme_service.dart';
 import '../../widgets/auth_kit.dart';
 import '../../widgets/empty_state.dart';
 import 'chat_screen.dart';
+import 'friend_chat_screen.dart';
+import 'friends_screen.dart';
 import 'package:url_launcher/url_launcher.dart';
 import '../../widgets/app_network_image.dart';
 import '../../services/nav_tab_service.dart';
+import '../../services/churn_telemetry_service.dart';
 import 'stock_detail_screen.dart';
 import 'subscribe_screen.dart';
 import 'orders_screen.dart';
 import 'coach_report_screen.dart';
 import 'following_screen.dart';
 import 'refer_earn_screen.dart';
+import 'user_profile_screen.dart';
 import '../../widgets/request_feature_sheet.dart';
 
 /// Decodes a notification's `action_data`.
@@ -45,9 +50,10 @@ Map<String, dynamic>? parseActionData(Object? raw) {
 /// Keep in step with `kAdminCtaDestinations` in admin_reward_screen.dart, which is
 /// what an admin actually picks from.
 const Set<String> kNotificationCtaRoutes = {
-  'plans', 'topup', 'subscribe', 'wallet', 'league', 'leaderboard',
+  'plans', 'topup', 'subscribe', 'wallet', 'league', 'leaderboard', 'compete',
   'feature', 'wishlist', 'portfolio', 'orders', 'referral',
-  'trade', 'notifications', 'chat', 'blog', 'coach', 'following',
+  'trade', 'notifications', 'chat', 'blog', 'coach', 'following', 'member',
+  'friends', 'friends_chat',
 };
 
 /// `cta_route` without case, padding or a leading slash: the chat trigger and the
@@ -132,6 +138,7 @@ NoticeKind noticeKindOf(Map<String, dynamic> n) {
   switch (normalizedRoute(data)) {
     case 'league':
     case 'leaderboard':
+    case 'compete':
       return NoticeKind.league;
     case 'blog':
       return NoticeKind.news;
@@ -318,6 +325,12 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
                                 ? "You're all caught up"
                                 : 'No ${kNoticeKindLabels[_filter]!.toLowerCase()} notifications',
                             message: 'Order fills, price alerts, chat mentions and announcements will appear here.',
+                            actionLabel: 'Explore markets',
+                            onAction: () {
+                              ChurnTelemetryService.instance.recordButtonTap('notifications_empty_explore');
+                              Navigator.of(context).popUntil((r) => r.isFirst);
+                              NavTabService.goToTab(NavTabService.trade);
+                            },
                           ),
                         ])
                       : ListView.builder(
@@ -539,6 +552,19 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
   Future<void> _openCta(Map<String, dynamic> n) => openNotificationCta(context, _actionData(n));
 }
 
+/// Opens the one-to-one chat or group an alert is about, if it names one.
+Future<void> _openChatFrom(NavigatorState navigator, Map<String, dynamic>? data) async {
+  try {
+    final id = await FriendChatService.instance.chatIdFor(data);
+    final chat = id == null ? null : await FriendChatService.instance.chat(id);
+    if (chat != null && navigator.mounted) {
+      await navigator.push(MaterialPageRoute<void>(builder: (_) => FriendChatScreen(chat: chat)));
+    }
+  } catch (_) {
+    // The list is open; the person can pick the chat there.
+  }
+}
+
 /// Follows a notification's call to action.
 ///
 /// Top-level so a system-tray push tap and the in-app button land in the same
@@ -575,6 +601,7 @@ Future<void> openNotificationCta(
       return;
     case 'league':
     case 'leaderboard':
+    case 'compete': // what the scheduled Titans Cup pushes send
       NavTabService.goToTab(NavTabService.league);
       Navigator.of(context).popUntil((r) => r.isFirst);
       return;
@@ -601,6 +628,12 @@ Future<void> openNotificationCta(
         MaterialPageRoute(builder: (_) => const FollowingScreen()),
       );
       return;
+    case 'member':
+      // A person's profile, such as one that was reported to an admin.
+      final id = data?['member_id'] as String?;
+      if (id == null || id.isEmpty) break;
+      await openUserProfile(context, id);
+      return;
     case 'referral':
       await Navigator.of(context).push(
         MaterialPageRoute(builder: (_) => const ReferEarnScreen()),
@@ -617,6 +650,20 @@ Future<void> openNotificationCta(
     case 'chat':
       await Navigator.of(context).push(
         MaterialPageRoute(builder: (_) => const ChatScreen()),
+      );
+      return;
+    case 'friends_chat':
+      // The list goes underneath, so Back leads to it.
+      final navigator = Navigator.of(context);
+      final list = navigator.push(
+        MaterialPageRoute<void>(builder: (_) => const ChatScreen(initialTab: 1)),
+      );
+      await _openChatFrom(navigator, data);
+      await list;
+      return;
+    case 'friends':
+      await Navigator.of(context).push(
+        MaterialPageRoute(builder: (_) => const FriendsScreen()),
       );
       return;
     case 'blog':

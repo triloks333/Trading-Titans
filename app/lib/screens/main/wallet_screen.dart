@@ -96,6 +96,13 @@ WalletTxDisplay walletTxDisplay({
         icon: Icons.lock_open_rounded,
         isCredit: credit,
       );
+    // Written by contest_settle() through the same hint, for the week's winner.
+    case 'cup_prize':
+      return WalletTxDisplay(
+        label: desc ?? 'Titans Cup prize',
+        icon: Icons.emoji_events_rounded,
+        isCredit: credit,
+      );
     default:
       return WalletTxDisplay(
         label: desc ?? (credit ? 'Credit' : 'Debit'),

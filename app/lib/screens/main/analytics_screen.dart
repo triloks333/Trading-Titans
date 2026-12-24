@@ -2,12 +2,16 @@ import 'package:flutter/material.dart';
 
 import '../../core/market_hours.dart';
 import '../../core/money.dart';
+import '../../core/open_trades.dart';
 import '../../core/theme.dart';
 import '../../models/order.dart';
+import '../../services/nav_tab_service.dart';
+import '../../services/open_trades_service.dart';
 import '../../services/supabase_service.dart';
 import '../../services/churn_telemetry_service.dart';
 import '../../services/theme_service.dart';
 import '../../widgets/auth_kit.dart';
+import '../../widgets/empty_state.dart';
 import '../../widgets/error_state.dart';
 import 'autopsy_screen.dart';
 import 'coach_report_screen.dart';
@@ -83,17 +87,7 @@ class TradeStats {
   Map<String, double> get byMarket {
     final out = <String, double>{};
     for (final o in closes) {
-      final fo = o.instrumentType == 'OPTION' || o.instrumentType == 'FUTURE';
-      final k = fo
-          ? 'F&O'
-          : switch (o.market) {
-              'us_stock' => 'US',
-              'crypto' => 'Crypto',
-              'commodity' => 'Commodities',
-              'pakistan_stock' => 'Pakistan',
-              'italy_stock' => 'Italy',
-              _ => 'India',
-            };
+      final k = marketGroup(o.market, o.instrumentType);
       out[k] = (out[k] ?? 0) + o.realizedPnl;
     }
     return out;
@@ -113,21 +107,45 @@ class TradeStats {
   }
 }
 
-class AnalyticsScreen extends StatefulWidget {
-  const AnalyticsScreen({super.key, this.orders});
+/// Orders, and open trades (null when those failed to load).
+typedef _AnalyticsData = ({List<Order> orders, List<OpenTrade>? open});
 
-  /// Orders to analyse instead of fetching them (tests).
+class AnalyticsScreen extends StatefulWidget {
+  const AnalyticsScreen({super.key, this.orders, this.open});
+
+  /// Orders and open trades to analyse instead of fetching them (tests).
   final List<Order>? orders;
+  final List<OpenTrade>? open;
 
   @override
   State<AnalyticsScreen> createState() => _AnalyticsScreenState();
 }
 
 class _AnalyticsScreenState extends State<AnalyticsScreen> {
-  late Future<List<Order>> _orders = _fetch();
+  late Future<_AnalyticsData> _data = _fetch();
   late String _period = PlanService.instance.historyDays == null ? '1M' : '1W';
 
-  Future<List<Order>> _fetch() async => widget.orders ?? SupabaseService().getOrders(limit: 1000);
+  Future<_AnalyticsData> _fetch() async {
+    final orders = widget.orders != null ? Future.value(widget.orders!) : SupabaseService().getOrders(limit: 1000);
+    // Booked results must still show when open trades can't be priced.
+    Future<List<OpenTrade>?> open() async {
+      if (widget.open != null) return widget.open;
+      if (widget.orders != null) return const [];
+      try {
+        return await OpenTradesService.load();
+      } catch (e) {
+        debugPrint('Analytics open trades: $e');
+        return null;
+      }
+    }
+
+    final (o, t) = await (orders, open()).wait;
+    return (orders: o, open: t);
+  }
+
+  void _reload() => setState(() {
+        _data = _fetch();
+      });
 
   String _signed(double v) => '${v >= 0 ? '+' : '−'}${Money.wallet(v.abs(), decimals: 2)}';
   Color _tone(double v) => v >= 0 ? AppColors.bull : AppColors.bear;
@@ -163,42 +181,58 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
             ]),
           ),
           Expanded(
-            child: FutureBuilder<List<Order>>(
-              future: _orders,
+            child: FutureBuilder<_AnalyticsData>(
+              future: _data,
               builder: (context, snap) {
                 if (snap.connectionState != ConnectionState.done) return const Center(child: CircularProgressIndicator());
                 if (snap.hasError) {
                   return ErrorState(
                     message: "We couldn't load your analytics. Check your connection and try again.",
-                    onRetry: () => setState(() {
-      _orders = _fetch();
-    }),
+                    onRetry: _reload,
                   );
                 }
-                final s = TradeStats.from(snap.data ?? const [], period: kAnalyticsPeriods[_period]);
+                final orders = snap.data!.orders;
+                final s = TradeStats.from(orders, period: kAnalyticsPeriods[_period]);
+                final open = snap.data!.open == null ? null : OpenStats(snap.data!.open!);
+                if (open != null && open.trades == 0 && TradeStats.from(orders).trades == 0) {
+                  return EmptyState(
+                    icon: Icons.insights_rounded,
+                    title: 'Your stats start with your first trade',
+                    message: 'Buy a share or coin and its profit or loss shows up here straight away. Win rate and the other stats start when you close one.',
+                    actionLabel: 'Find a trade',
+                    onAction: () {
+                      Navigator.of(context).popUntil((r) => r.isFirst);
+                      NavTabService.goToTab(NavTabService.trade);
+                    },
+                  );
+                }
                 return RefreshIndicator(
                   onRefresh: () async {
-                    setState(() {
-      _orders = _fetch();
-    });
-                    await _orders;
+                    _reload();
+                    await _data;
                   },
                   child: ListView(
                     physics: const AlwaysScrollableScrollPhysics(),
                     padding: const EdgeInsets.fromLTRB(AppSpacing.lg, 0, AppSpacing.lg, 20),
                     children: [
-                      _kpis(s),
-                      _coachCard(),
+                      if (s.trades > 0) ...[
+                        Text('CLOSED TRADES · BOOKED', style: AppText.sectionLabel),
+                        const SizedBox(height: 6),
+                        _kpis(s),
+                      ],
+                      _openCard(open),
                       if (s.trades == 0)
                         Padding(
-                          padding: const EdgeInsets.only(top: 24),
-                          child: Text('No closed trades in this period yet. Close a position to see your stats.',
-                              textAlign: TextAlign.center, style: AppText.body),
-                        )
-                      else ...[
+                          padding: const EdgeInsets.only(top: 16, bottom: 4),
+                          child: Text(
+                              'No closed trades in this period yet. Win rate, profit factor and drawdown count closed trades only, so they appear once you close one.',
+                              textAlign: TextAlign.center, style: AppText.bodySmall),
+                        ),
+                      _coachCard(),
+                      if (s.trades > 0) ...[
                         _equity(s),
                         _dailyBars(s),
-                        _markets(s),
+                        _markets('P&L by market · booked', s.byMarket),
                       ],
                       _autopsyCard(s),
                     ],
@@ -327,34 +361,80 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
     );
   }
 
-  Widget _markets(TradeStats s) {
-    final rows = s.byMarket.entries.toList()..sort((a, b) => b.value.abs().compareTo(a.value.abs()));
+  Widget _markets(String title, Map<String, double> byMarket) => _section(title, _marketRows(byMarket));
+
+  Widget _marketRows(Map<String, double> byMarket) {
+    final rows = byMarket.entries.toList()..sort((a, b) => b.value.abs().compareTo(a.value.abs()));
     final max = rows.isEmpty ? 1.0 : rows.first.value.abs();
-    return _section(
-      'P&L by market',
-      Column(children: [
-        for (final e in rows)
-          SizedBox(
-            height: 30,
-            child: Row(children: [
-              SizedBox(width: 70, child: Text(e.key, style: AppFonts.sans(size: 13, color: AppColors.ink3))),
-              Expanded(
-                child: ClipRRect(
-                  borderRadius: BorderRadius.circular(4),
-                  child: LinearProgressIndicator(
-                    value: max == 0 ? 0 : e.value.abs() / max,
-                    minHeight: 8,
-                    color: _tone(e.value),
-                    backgroundColor: AppColors.cream,
-                  ),
+    return Column(children: [
+      for (final e in rows)
+        SizedBox(
+          height: 30,
+          child: Row(children: [
+            SizedBox(width: 70, child: Text(e.key, style: AppFonts.sans(size: 13, color: AppColors.ink3))),
+            Expanded(
+              child: ClipRRect(
+                borderRadius: BorderRadius.circular(4),
+                child: LinearProgressIndicator(
+                  value: max == 0 ? 0 : e.value.abs() / max,
+                  minHeight: 8,
+                  color: _tone(e.value),
+                  backgroundColor: AppColors.cream,
                 ),
               ),
-              SizedBox(
-                width: 84,
-                child: Text(_signed(e.value), textAlign: TextAlign.right, style: AppFonts.mono(size: 13, color: _tone(e.value))),
-              ),
-            ]),
-          ),
+            ),
+            SizedBox(
+              width: 84,
+              child: Text(_signed(e.value), textAlign: TextAlign.right, style: AppFonts.mono(size: 13, color: _tone(e.value))),
+            ),
+          ]),
+        ),
+    ]);
+  }
+
+  /// What open trades are worth right now. Kept apart from the booked stats above it:
+  /// a paper gain is not a win until the trade closes.
+  Widget _openCard(OpenStats? o) {
+    if (o == null) {
+      return _section(
+        'Open trades',
+        Row(children: [
+          Expanded(child: Text("We couldn't load your open trades.", style: AppText.bodySmall)),
+          TextButton(onPressed: _reload, child: const Text('Try again')),
+        ]),
+      );
+    }
+    if (o.trades == 0) return const SizedBox.shrink();
+    Widget line(String label, String value, {Color? color}) => Padding(
+          padding: const EdgeInsets.symmetric(vertical: 4),
+          child: Row(children: [
+            Expanded(child: Text(label, style: AppFonts.sans(size: 13, color: AppColors.ink3))),
+            const SizedBox(width: 8),
+            Text(value, style: AppFonts.mono(size: 13, weight: FontWeight.w600, color: color ?? AppColors.ink)),
+          ]),
+        );
+    String signedPct(double v) => '${v >= 0 ? '+' : '−'}${v.abs().toStringAsFixed(2)}%';
+    final best = o.best, worst = o.worst, markets = o.byMarket;
+    return _section(
+      'Open trades · not booked yet',
+      Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        if (o.priced.isEmpty)
+          Text('Prices are not available right now. Pull down to try again.', style: AppText.bodySmall)
+        else ...[
+          Text(_signed(o.total), style: AppFonts.mono(size: 24, weight: FontWeight.w600, color: _tone(o.total))),
+          Text('${signedPct(o.pct)} on ${Money.wallet(o.capital)} in open trades', style: AppFonts.sans(size: 12, color: AppColors.ink4)),
+          const SizedBox(height: 8),
+          line('In profit right now', '${o.inProfit} of ${o.priced.length}'),
+          if (o.priced.length > 1) ...[
+            line('Best: ${best!.title}', _signed(best.pnl!), color: _tone(best.pnl!)),
+            line('Worst: ${worst!.title}', _signed(worst.pnl!), color: _tone(worst.pnl!)),
+          ],
+          if (markets.length > 1) ...[const SizedBox(height: 4), _marketRows(markets)],
+          if (o.unpriced > 0) line('Waiting for a price', '${o.unpriced}'),
+        ],
+        const SizedBox(height: 8),
+        Text('At current prices, for every trade you hold now. It keeps changing until you close, and never counts towards your win rate.',
+            style: AppFonts.sans(size: 12, color: AppColors.ink4)),
       ]),
     );
   }
@@ -399,7 +479,7 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
           borderRadius: BorderRadius.circular(AppRadius.md),
           onTap: () {
             ChurnTelemetryService.instance.recordButtonTap('analytics_open_autopsy_leak_card');
-            Navigator.of(context).push(MaterialPageRoute(builder: (_) => const AutopsyScreen()));
+            Navigator.of(context).push(MaterialPageRoute(builder: (_) => AutopsyScreen(showClosed: i != null)));
           },
           child: Padding(
             padding: const EdgeInsets.all(14),
@@ -407,7 +487,7 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
               Expanded(
                 child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                   Text(i?.title ?? 'Trade autopsy', style: AppText.bodyBold),
-                  Text(i?.detail ?? 'See why each trade won or lost', style: AppFonts.sans(size: 12, color: AppColors.ink4)),
+                  Text(i?.detail ?? 'Open trades graded S to F, and why closed ones won or lost', style: AppFonts.sans(size: 12, color: AppColors.ink4)),
                   if (i?.title.startsWith('Your biggest leak') ?? false) ...[
                     const SizedBox(height: 6),
                     Builder(builder: (_) {

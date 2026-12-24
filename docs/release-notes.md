@@ -9,6 +9,123 @@ the **first** `### Play Store` block below and writes it to
 file will arm the update prompt with the *previous* release's changelog. Add the
 entry here, at the top, before arming.
 
+The What's New screen people see after updating has its own copy inside the app:
+add the new version at the top of `app/lib/core/whats_new.dart` (headline, summary,
+Improved, Fixed, release date, and a 16:9 picture in `app/assets/whats_new/` if
+there is one). A test fails when the pubspec version has no entry.
+
+Every version after 2.1.5 also needs a `clip` (Manav, 23 Dec) that covers every update
+in that version, not one feature: one short scene with a caption for each, 20 to 30
+seconds in all if needed, silent, repeating over the picture. It is an animated WebP,
+which Flutter plays by itself, so it needs no video package, has no sound and cannot
+interrupt music. Copy `scripts/whats_new/version_2_1_6.html`, change its list of scenes,
+and run `node scripts/whats_new/make_clip.js page.html
+app/assets/whats_new/x.y.z-clip.webp` (Playwright, ffmpeg and FLUTTER_ROOT needed; end
+the name in `.mp4` for a copy to send around). The file must stay under 2 MB: use short
+fades between scenes, because movement across the whole frame is what makes it big. Keep
+the picture: it is what people see while the clip loads, when they have animations
+turned off, or when a phone cannot open the clip. Only the newest entry's clip is ever
+shown, so delete the old file when a new version gets its own.
+
+From 2.1.3 on, an update is optional: Home shows an Update button as soon as Google
+Play has a newer version for that phone, without arming anything. Arming still
+matters for people on 2.1.2 and older, whose installed app shows the blocking popup.
+
+---
+
+## 2.1.7 (versionCode 77)
+
+Built on 2.1.6 (76). Share a screenshot to a chat or another app, Android 14 and newer (PR #76, adds share_plus); opening a chat clears its phone notifications (PR #75, server part live); a longer What's New video (PR #74). No new permissions. The 30-day chats change (PR #79) is not in this version. Optional update: leave the popup unarmed and the minimum version at 2.0.9.
+
+### Play Store "What's new" (paste this)
+
+```
+• Take a screenshot in the app and share it right away: to Titans Room, a group, a friend or another app (Android 14 and newer)
+• Opening a chat now clears its notifications from your phone
+• What's New has a longer video that shows all the recent updates
+```
+
+---
+
+## 2.1.6 (versionCode 76)
+
+Built on 2.1.5 (75). One-to-one friend chats, groups pinned on top, tagging and chat rules (PR #72); Edit profile, zoom out in the photo crop and photos in chats (PR #71); a clip in What's New (PR #69); a repeated sell never opens a short position (PR #70, server only). Every server part is live since 23 Dec. No new permissions. The public bio belongs under "Other user-generated content" in the Data safety form. Optional update: leave the popup unarmed and the minimum version at 2.0.9.
+
+### Play Store "What's new" (paste this)
+
+```
+• Private chats: every friend now has a separate chat, just between you two
+• Groups: make one with the friends you pick. Groups stay pinned on top
+• Tag anyone in a group with @
+• Edit profile: change your name, bio, phone number and email
+• Zoom out as well as in when you set your photo
+• Profile photos now show in chats
+• Chat rules: messages with abusive words are not sent
+```
+
+---
+
+## 2.1.5 (versionCode 75)
+
+Built on 2.1.4 (74). Friends, friends chat, @friends and the Friends leaderboard (PR #66); profile photos and public profiles (PR #63); Titans Cup winner's prize from the Cup starting Mon 28 Dec, and a daily 3-trade reminder (PR #60); a sound for each alert (PR #64, Android only); What If rebuilt (PR #65); open trades in Autopsy and Analytics (PR #62); fonts ship inside the app (PR #61). Every server part is live since 22 Dec. Adds the microphone permission for voice messages, so the Data safety form must list messages, photos and voice recordings. Optional update: leave the popup unarmed and the minimum version at 2.0.9.
+
+The What's New picture shows friends chat. Every version needs a picture of its biggest change, not the crown panel (Manav, 22 Dec).
+
+### Play Store "What's new" (paste this)
+
+```
+• Add friends, rank against them and chat: voice messages, photos and replies
+• Add your profile photo, and tap anyone to see their trading profile
+• Titans Cup: from 28 December the winner's Cup profit goes into their virtual wallet
+• Pick your own sound for every alert
+• What If is rebuilt, with US, European and Pakistani stocks
+• Autopsy and Analytics now cover open trades too
+• Fixes for What If errors and fonts
+```
+
+---
+
+## 2.1.4 (versionCode 74)
+
+Built on 2.1.3 (73). Option prices and F&O positions (PR #57): estimates start from the last NSE close of each strike instead of one flat volatility, so they no longer stick at ₹0.05; Portfolio shows the full contract, lots and average price; the option chart draws the option. SENSEX options keep the old estimate. The price change only shows once the server side of #57 is live and `option_vols_enabled` is on, so turn the flag on as soon as 2.1.4 is out. Titans Cup (PR #56): full market list, US stocks from the contest starting Mon 28 Dec, live My trades, everyone on the leaderboard; its server side has been live since 22 Dec. Optional update: leave the popup unarmed and the minimum version at 2.0.9.
+
+### Play Store "What's new" (paste this)
+
+```
+• Titans Cup: browse every NSE share and coin in one list, with US stocks from 28 December
+• Titans Cup: your trades update live, with Buy and Sell on every holding
+• Titans Cup: the leaderboard shows everyone who joined
+• NSE option prices no longer get stuck at ₹0.05
+• Portfolio shows the full option name, your lots and your average price
+• The option chart now shows the option itself, not the share
+```
+
+---
+
+## 2.1.3 (versionCode 73)
+
+Built on 2.1.2 (72). Fix: the order screen no longer crashes when you trade an option or future you already hold (commit f3b2cec, health thread). Day 6 of the 100-ideas plan: empty screens get one action (idea 7: Watchlist "Find stocks", Notifications "Explore markets", What-If search "Clear search"), and a Home card asks guests to add an email, with the Titans Cup as the reason (idea 9). Minimum version stays 2.0.9.
+
+Also in this version: items 1 to 9 of the 22 Dec list. Orders wait until they fill or are cancelled, buy by amount (part shares), quick amounts and real stop-losses (PR #51); correct option profit (PR #50); payments that get cut off are picked up again (PR #48); chat alerts only for mentions and replies (PR #49). The server side of #49 and #51 has been live since 22 Dec, with `stop_loss_enabled` on.
+
+The update popup is gone: Home shows an optional Update button that downloads through Google Play and restarts the app, then a What's New screen opens once.
+
+Notification sounds: ten original sounds, built by `scripts/sounds/make_notification_sounds.py` into `res/raw`. The server half (migration `20261222120000_push_token_channel_set.sql`, then the `push-notification` function) has been live since 22 Dec. Before publishing, check the bundle has the ten sounds in `res/raw`, and hear a few on a phone.
+
+### Play Store "What's new" (paste this)
+
+```
+• Buy by amount, even part of a share: tap ₹500, ₹1,000 or Max
+• Orders now wait until they fill or you cancel them, US shares too
+• Stop-loss orders now watch the price for you
+• Option profits now show correctly
+• Payments that get cut off are picked up again
+• Reply in Titans Room, with alerts only when it's about you
+• Fixed a crash when trading an option or future you hold
+• Every alert now has its own sound
+• Guests can add an email from Home to join the Titans Cup
+```
+
 ---
 
 ## 2.1.2 (versionCode 72)

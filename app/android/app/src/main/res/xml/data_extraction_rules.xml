@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Android 12 and newer. Saved chats stay on the phone and never go to a cloud
+     backup. Moving to a new phone by cable or Wi-Fi still brings them along. -->
+<data-extraction-rules>
+    <cloud-backup>
+        <exclude domain="file" path="chat_history/" />
+    </cloud-backup>
+</data-extraction-rules>

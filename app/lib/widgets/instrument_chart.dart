@@ -10,6 +10,7 @@ import 'package:webview_flutter/webview_flutter.dart';
 import '../services/churn_telemetry_service.dart';
 
 import 'native_candle_chart.dart';
+import 'screenshot_share.dart';
 import '../services/currency_service.dart';
 import '../services/theme_service.dart';
 
@@ -104,6 +105,7 @@ class _InstrumentChartState extends State<InstrumentChart> {
   void initState() {
     super.initState();
     if (kIsWeb) return;
+    ScreenshotShare.openCharts++;
     _controller = WebViewController()
       ..setJavaScriptMode(JavaScriptMode.unrestricted)
       ..setBackgroundColor(_surface)
@@ -163,6 +165,7 @@ class _InstrumentChartState extends State<InstrumentChart> {
   void dispose() {
     _poll?.cancel();
     if (!kIsWeb) {
+      ScreenshotShare.openCharts--;
       _currency.removeListener(_onCurrencyChanged);
       ThemeService().removeListener(_onAppThemeChanged);
     }

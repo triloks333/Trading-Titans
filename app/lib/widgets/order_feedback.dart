@@ -19,7 +19,11 @@ String orderConfirmationText(Order order, {required bool isBuy, required String 
   final sym = symbol.replaceFirst('NSE:', '');
   final qty = orderQtyText(order.quantity);
   if (!order.isExecuted) {
-    return '${isBuy ? 'Buy' : 'Sell'} order for $qty $sym is placed. It fills when the market and your price allow.';
+    final what = order.orderAmount != null ? '${Money.wallet(order.orderAmount!)} of $sym' : '$qty $sym';
+    if (order.isStopAsleep) {
+      return 'Stop-loss set. ${isBuy ? 'Buys' : 'Sells'} $what when the price reaches ${Money.instrument(order.triggerPrice!, market: order.market)}.';
+    }
+    return '${isBuy ? 'Buy' : 'Sell'} order for $what is placed. It waits until it fills or you cancel it.';
   }
   final amount = Money.wallet(order.total.abs());
   final base = '${isBuy ? 'Bought' : 'Sold'} $qty $sym for $amount';

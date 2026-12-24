@@ -10,6 +10,7 @@ import {
   calculateFuturePrice,
   ParsedDerivative,
 } from "../_shared/fo_pricing.ts";
+import { FLAT_VOL, loadVols, pickVol, readVolsOverRest } from "../_shared/option_vol.ts";
 
 serve(async (req) => {
   const __start = Date.now();
@@ -98,7 +99,10 @@ async function handleRequest(req: Request): Promise<Response> {
     } else if (derivative) {
       // Derivative contract (Option or Future): synthesize candle history from underlying index/stock
       const underlyingData = await yfHistory(derivative.underlying, range, interval || undefined, { strict });
-      data = synthesizeDerivativeHistory(derivative, underlyingData);
+      const vol = derivative.type === "OPTION" && derivative.strike
+        ? pickVol(await loadVols(derivative.underlying, readVolsOverRest), derivative.expiry, derivative.strike)
+        : FLAT_VOL;
+      data = synthesizeDerivativeHistory(derivative, underlyingData, vol);
     } else {
       data = await yfHistory(symbol, range, interval || undefined, { strict });
     }
@@ -117,7 +121,8 @@ async function handleRequest(req: Request): Promise<Response> {
 
 function synthesizeDerivativeHistory(
   d: ParsedDerivative,
-  underlyingData: { symbol: string; points: { t: number; v: number }[]; candles: CandleData[] }
+  underlyingData: { symbol: string; points: { t: number; v: number }[]; candles: CandleData[] },
+  vol: number,
 ) {
   const candles: CandleData[] = [];
   const points: { t: number; v: number }[] = [];
@@ -142,16 +147,16 @@ function synthesizeDerivativeHistory(
 
     if (d.type === "OPTION" && d.strike && d.optionType) {
       if (d.optionType === "CE") {
-        o = blackScholes(c.o, d.strike, T, "CE");
-        h = blackScholes(c.h, d.strike, T, "CE");
-        l = blackScholes(c.l, d.strike, T, "CE");
-        cl = blackScholes(c.c, d.strike, T, "CE");
+        o = blackScholes(c.o, d.strike, T, "CE", undefined, vol);
+        h = blackScholes(c.h, d.strike, T, "CE", undefined, vol);
+        l = blackScholes(c.l, d.strike, T, "CE", undefined, vol);
+        cl = blackScholes(c.c, d.strike, T, "CE", undefined, vol);
       } else {
         // For put options, price moves inversely with spot price
-        o = blackScholes(c.o, d.strike, T, "PE");
-        h = blackScholes(c.l, d.strike, T, "PE");
-        l = blackScholes(c.h, d.strike, T, "PE");
-        cl = blackScholes(c.c, d.strike, T, "PE");
+        o = blackScholes(c.o, d.strike, T, "PE", undefined, vol);
+        h = blackScholes(c.l, d.strike, T, "PE", undefined, vol);
+        l = blackScholes(c.h, d.strike, T, "PE", undefined, vol);
+        cl = blackScholes(c.c, d.strike, T, "PE", undefined, vol);
       }
     } else if (d.type === "FUTURE") {
       o = calculateFuturePrice(c.o, daysLeft);
