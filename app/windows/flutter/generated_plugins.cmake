@@ -9,6 +9,7 @@ list(APPEND FLUTTER_PLUGIN_LIST
   firebase_core
   record_windows
   sentry_flutter
+  share_plus
   url_launcher_windows
 )
 

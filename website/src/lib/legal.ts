@@ -10,7 +10,7 @@
  * - Explicit disclaimers: simulated trading only, zero real-world monetary value, no broker connectivity, no financial advice.
  */
 
-export const LAST_UPDATED = 'October 25, 2026';
+export const LAST_UPDATED = 'December 23, 2026';
 export const SUPPORT_EMAIL = 'support@thetradingtitans.com';
 export const COMPANY_NAME = 'Kashivwealth Management LLP';
 export const BRAND_NAME = 'Trading Titans';
@@ -143,6 +143,7 @@ export const PRIVACY: LegalDoc = {
       bullets: [
         'Account Credentials: Your email address, chosen display name, and an encrypted hash of your authentication credentials. If you register via Google Sign-In or Apple Sign-In, we receive the authenticated email and profile name authorized by the provider.',
         'Profile Information: Profile pictures or screenshots you voluntarily upload (such as attachments to support tickets or bug reports).',
+        'Chats: The messages, photos, and voice messages you send in Titans Room and to friends, and any report you make about a message. Other members can read Titans Room; only the people in a friends chat can read it, unless one of them reports a message to us.',
         'Simulated Trading Data: Virtual order records, portfolio holdings, performance analytics, challenge milestones, XP points, watchlists, and price alerts.',
         'Billing & Transaction Metadata: When you purchase a subscription or virtual top-up, we collect transactional metadata including the transaction identifier, plan SKU, amount paid, currency, timestamp, and payment status. Raw payment card numbers, CVVs, and UPI PINs are processed directly by certified payment processors (Razorpay, Apple StoreKit, Google Play) and are NEVER received, stored, or accessible on our servers.',
         'Device & Telemetry: Device model, operating system version, client application version, crash logs, and anonymized performance metrics to diagnose technical faults.',
@@ -192,6 +193,7 @@ export const PRIVACY: LegalDoc = {
       heading: '7. Data Retention & User Rights (Account Deletion)',
       paragraphs: [
         'You have full ownership of your data. You may edit your profile information in the app at any time, or request complete account and data deletion via the in-app Account Settings screen or by emailing support@thetradingtitans.com. Upon account deletion, all personal identifiers, portfolio histories, and simulation data are permanently wiped from active databases.',
+        'Chat Retention: Our servers hold about the last 30 days of chats. Older messages, photos, and voice messages are permanently deleted from them and stay only on the phones of the people in that chat, saved inside the app. We cannot restore them if you uninstall the app, clear its data, or lose your phone. A message that was reported to us is kept for up to 90 days after the report so we can look into it. Deleting a message for everyone, or deleting your account, also removes those messages from other phones the next time the app is opened there.',
       ],
     },
     {

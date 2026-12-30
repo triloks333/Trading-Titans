@@ -52,9 +52,13 @@ class _LoginScreenState extends State<LoginScreen> {
     } catch (e) {
       _failWith(e);
     } finally {
-      setState(() {
-        _busy = false;
-      });
+      // A successful sign-in swaps this screen for the app, so it can be gone
+      // by now, and setState on a closed screen crashes.
+      if (mounted) {
+        setState(() {
+          _busy = false;
+        });
+      }
     }
   }
 
