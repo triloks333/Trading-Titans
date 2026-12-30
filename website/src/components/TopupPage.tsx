@@ -5,7 +5,7 @@ import { PLAY_STORE_URL } from '../lib/config'
 /**
  * Public route: /topup
  *
- * Details the available virtual demo cash packs and VIP subscriptions
+ * Details the available virtual demo cash packs and paid plans
  * available in the Trading Titans educational simulator.
  */
 export const TopupPage: React.FC = () => (
@@ -13,11 +13,13 @@ export const TopupPage: React.FC = () => (
     title="Virtual Top-Ups &amp; Plans"
     lead="Trading Titans is an educational simulator operated by Kashivwealth Management LLP. Core simulation features and starting demo cash (₹1,100) are free."
     points={[
-      'Boost Pack: ₹199 for an instant ₹1,00,000 non-expiring virtual demo cash grant.',
-      'Plus Pack: ₹599 for an instant ₹5,00,000 non-expiring virtual demo cash grant.',
-      'Max Pack: ₹999 for an instant ₹10,00,000 non-expiring virtual demo cash grant.',
-      'Pro Subscription: ₹149/mo (or ₹1,199/yr) with PRO badge, advanced analytics, and ₹50,000 monthly virtual demo stipend.',
-      'Titan Subscription: ₹799/mo (or ₹5,999/yr) with TITAN badge, 1-on-1 VIP Founder Mentorship, and ₹5,00,000 monthly virtual demo stipend.',
+      'Mini Pack: ₹29 for an instant ₹11,000 non-expiring virtual demo cash grant.',
+      'Boost Pack: ₹49 for an instant ₹1,00,000 non-expiring virtual demo cash grant.',
+      'Plus Pack: ₹79 for an instant ₹5,00,000 non-expiring virtual demo cash grant.',
+      'Max Pack: ₹99 for an instant ₹10,00,000 non-expiring virtual demo cash grant.',
+      'Pro Plan: ₹59 for 30 days with PRO badge, advanced analytics, and ₹50,000 virtual demo cash with every 30 days you buy.',
+      'Titan Plan: ₹99 for 30 days with TITAN badge, options strategy builder, Greeks risk panel, and ₹5,00,000 virtual demo cash with every 30 days you buy.',
+      'No Auto-Renewal: Every plan and pack is a one-time payment. Nothing is charged again unless you buy again.',
       'Zero Real-World Value: All top-up packs provide fictional demo simulation currency only. Demo cash cannot be redeemed, withdrawn, or exchanged for real money under any circumstances.',
     ]}
   >

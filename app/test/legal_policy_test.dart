@@ -9,7 +9,7 @@
 // promising a refund policy for something nobody could buy. Now it is charging a
 // user under terms that tell them they cannot be charged — which is the worse of
 // the two, because money changes hands. A user must be able to read, in the app,
-// what they can be billed for, that it renews by itself, how to stop it, and how
+// what they can be billed for, that it never repeats by itself, and how
 // to get their money back when we are at fault.
 
 import 'package:flutter_test/flutter_test.dart';
@@ -54,12 +54,12 @@ void main() {
       }
     });
 
-    test('terms disclose what is sold and that it renews by itself', () {
+    test('terms disclose what is sold and that it never renews by itself', () {
       final text = flatten(LegalDocs.terms);
-      // Auto-renewal is the single most complained-about term in subscription
-      // products, and the one a user is most entitled to see in advance.
-      expect(text, contains('renew automatically'));
-      expect(text, contains('cancel'));
+      // Whether a payment repeats is the term a buyer is most entitled to see in
+      // advance. Every plan is a prepaid order, so the terms must say it doesn't.
+      expect(text, contains('do not renew automatically'));
+      expect(text, contains('never charge you again unless you buy again'));
       // Price transparency: the user pays the number on the card, tax included.
       expect(text, contains('include gst'));
       // Who takes the money, so a card statement is recognisable.

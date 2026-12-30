@@ -6,7 +6,7 @@ import { LAST_UPDATED, SUPPORT_EMAIL } from '../lib/legal'
  * Public route: /refund (also /refund-policy, /refunds).
  *
  * Outlines our fair refund & cancellation policy for digital goods,
- * subscriptions (Pro & Titan), and one-time top-ups operated by Kashivwealth Management LLP.
+ * plans (Pro & Titan), and one-time top-ups operated by Kashivwealth Management LLP.
  */
 export const RefundPage: React.FC = () => (
   <NoticePage
@@ -15,8 +15,8 @@ export const RefundPage: React.FC = () => (
     points={[
       'Technical Failure / Non-Delivery: If an authorized payment succeeds but your plan or demo cash fails to credit to your account, we will activate it immediately upon verification or issue a 100% full refund.',
       'Duplicate Charges: Erroneous duplicate charges for the same order or billing period are refunded in full.',
-      'Accidental Renewals: If an auto-renewal occurs unintentionally, contact us within 7 days. If the new period is substantially unused, we will process a complete refund for that billing cycle.',
-      'Subscriptions Cancellation: You can cancel monthly or annual subscriptions anytime via your receipt link, in-app billing settings, or Apple ID subscriptions settings. You will retain access until the end of the paid billing period without future charges.',
+      'Accidental Purchases: If you buy a plan by mistake, contact us within 7 days. If the paid period is substantially unused, we will process a complete refund for it.',
+      'No Auto-Renewal: Plans are one-time payments for a fixed period, so there is nothing to cancel. You keep access until the end of the period you paid for and are never charged again unless you buy again.',
       'Digital Goods & Demo Cash: Because virtual cash is fictional simulation currency delivered immediately, spent virtual balances or dissatisfaction with simulated market results are non-refundable.',
       'Refund Processing Time: Approved refunds are returned directly to the original payment source (credit/debit card, UPI, or App Store account) within 5 to 7 business days.',
     ]}

@@ -232,9 +232,9 @@ class _AnimatedPremiumBannerState extends State<AnimatedPremiumBanner>
                                 ),
                                 const SizedBox(width: 5),
                                 Text(
-                                  PlanService.instance.saleActive
-                                      ? '50% OFF · FROM ${PlanService.instance.marketingRupees(199)}'
-                                      : 'START FROM ₹199',
+                                  PlanService.instance.cheapestTopUpPrice == null
+                                      ? 'DEMO CASH PACKS'
+                                      : 'START FROM ${PlanService.instance.cheapestTopUpPrice}',
                                   style: GoogleFonts.ibmPlexSans(
                                     fontSize: 10,
                                     fontWeight: FontWeight.w800,
