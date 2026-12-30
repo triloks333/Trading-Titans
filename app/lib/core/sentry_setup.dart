@@ -39,7 +39,7 @@ void configureSentryOptions(
   // Structured logs, linked to the error and trace they came from.
   options.enableLogs = true;
   // No emails, IP addresses or request bodies. The signed-in user is attached
-  // by id only (see [_trackSignedInUser]).
+  // by id only (see [trackSignedInUser]).
   options.sendDefaultPii = false;
   options.attachScreenshot = false;
   options.beforeSend = sentryBeforeSend;
@@ -76,7 +76,7 @@ Future<void> startWithSentry(
   await SentryFlutter.init(
     (options) => configureSentryOptions(options, dsn: dsn),
     appRunner: () async {
-      _trackSignedInUser();
+      trackSignedInUser();
       await appRunner();
     },
   );
@@ -84,7 +84,8 @@ Future<void> startWithSentry(
 
 /// Tags reports with the Supabase user id (never the email), the same id
 /// Crashlytics already records as its `user_id` key.
-void _trackSignedInUser() {
+@visibleForTesting
+void trackSignedInUser() {
   try {
     final auth = Supabase.instance.client.auth;
     _setUser(auth.currentUser?.id);
