@@ -18,7 +18,7 @@ Every version after 2.1.5 also needs a `clip` (Manav, 23 Dec) that covers every 
 in that version, not one feature: one short scene with a caption for each, 20 to 30
 seconds in all if needed, silent, repeating over the picture. It is an animated WebP,
 which Flutter plays by itself, so it needs no video package, has no sound and cannot
-interrupt music. Copy `scripts/whats_new/version_2_1_7.html`, change its list of scenes,
+interrupt music. Copy `scripts/whats_new/version_2_1_8.html`, change its list of scenes,
 and run `node scripts/whats_new/make_clip.js page.html
 app/assets/whats_new/x.y.z-clip.webp` (Playwright, ffmpeg and FLUTTER_ROOT needed; end
 the name in `.mp4` for a copy to send around, or in `.webp` with a time in seconds after

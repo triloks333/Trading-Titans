@@ -18,7 +18,7 @@ if (!page_ || !out || !flutter) throw new Error('usage: FLUTTER_ROOT=... node ma
 const icons = fs.readFileSync(path.join(flutter, 'packages/flutter/lib/src/material/icons.dart'), 'utf8');
 const icon = name => String.fromCodePoint(parseInt(icons.match(new RegExp(`IconData ${name} = (?:const )?IconData\\(\\s*0x([0-9a-f]+)`))[1], 16));
 const ICONS = { mic: icon('mic_rounded'), image: icon('image_outlined'), up: icon('arrow_upward_rounded'), reply: icon('reply_rounded'),
-  play: icon('play_arrow_rounded'), pause: icon('pause_rounded'), forum: icon('forum_rounded'), share: icon('ios_share_rounded'), check: icon('check_rounded'), close: icon('close'),
+  play: icon('play_arrow_rounded'), pause: icon('pause_rounded'), forum: icon('forum_rounded'), share: icon('ios_share_rounded'), check: icon('check_rounded'), done: icon('check_circle_rounded'), phone: icon('smartphone_rounded'), close: icon('close'),
   handshake: icon('handshake_outlined'), block: icon('block_rounded'), gpp: icon('gpp_bad_outlined'), bell: icon('notifications_active_rounded'),
   globe: icon('public_rounded'), trophy: icon('emoji_events_rounded'), chart: icon('insights_rounded'), zoomOut: icon('zoom_out_rounded'), zoomIn: icon('zoom_in_rounded'),
   groups: icon('groups_rounded'), pin: icon('push_pin_rounded'), back: icon('arrow_back') };

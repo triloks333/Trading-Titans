@@ -1,0 +1,176 @@
+<!doctype html>
+<!-- The What's New clip for 2.1.8: one short scene for each update, each with a caption.
+     make_clip.js calls render(seconds) for every frame, so the clip is exact and can be
+     remade. To make the next one, change SCENES and what they draw. To leave an update
+     out, delete its line in SCENES (and, in `fixed`, its row).
+
+     Sizes are the app's own (dark palette) in dp, times --s. Scenes change with a quick
+     fade and nothing else moves then, which keeps the file small. All people are made up. -->
+<meta charset="utf-8">
+<style>
+  @font-face { font-family: Sans; font-weight: 400; src: url(../../app/assets/fonts/IBMPlexSans-Regular.ttf) }
+  @font-face { font-family: Sans; font-weight: 600; src: url(../../app/assets/fonts/IBMPlexSans-SemiBold.ttf) }
+  @font-face { font-family: Mono; font-weight: 400; src: url(../../app/assets/fonts/IBMPlexMono-Regular.ttf) }
+  @font-face { font-family: Mono; font-weight: 600; src: url(../../app/assets/fonts/IBMPlexMono-SemiBold.ttf) }
+  /* make_clip.js serves this from the Flutter SDK. */
+  @font-face { font-family: Icons; src: url(MaterialIcons-Regular.otf) }
+  :root { --s: 2.4px; --card: #10161F; --card2: #161E2A; --line: #222C3A; --ink: #E8EEF6; --ink2: #D3DCE8;
+    --ink3: #A3B0C2; --ink4: #7D8A9D; --ink5: #5A6678; --action: #3B82F6; --accent: #5B9BFF; --soft: #0E1F3D; --softline: #1E3A6B }
+  * { box-sizing: border-box; margin: 0 }
+  body { width: 1280px; height: 720px; overflow: hidden; font-family: Sans, 'Noto Color Emoji'; color: var(--ink);
+    background: radial-gradient(900px 640px at 92% 0%, #17357F 0%, transparent 70%),
+      radial-gradient(900px 560px at 6% 100%, #10265C 0%, transparent 70%), #060A12 }
+  i { font: normal 400 calc(var(--fs, 24) * var(--s))/1 Icons; display: block }
+  #caption { position: absolute; left: 0; right: 0; top: 0; height: 104px; text-align: center; font-weight: 600; font-size: 44px; line-height: 104px }
+  #panel { position: absolute; left: 140px; right: 140px; top: 104px; bottom: 28px; background: #090D13;
+    border: 2px solid #2A4F92; border-radius: 36px; overflow: hidden; isolation: isolate }
+  .screen { position: absolute; inset: 0; background: #090D13 }
+  #touch { position: absolute; width: 92px; height: 92px; margin: -46px; border-radius: 50%; background: #ffffff38; border: 4px solid #ffffffb0; box-shadow: 0 6px 24px #0008 }
+  .who { font-weight: 600; font-size: calc(16 * var(--s)); line-height: 1.35 }
+  .last { font-size: calc(13 * var(--s)); line-height: 1.4; color: var(--ink3) }
+  .price { font: 600 calc(28 * var(--s))/1.25 Mono } .price small { font: 400 calc(13 * var(--s)) Sans; color: var(--ink4); margin-left: calc(6 * var(--s)) }
+  .card { background: var(--card); border: 3px solid var(--line); border-radius: calc(14 * var(--s)); padding: calc(13 * var(--s)); position: relative }
+  .card.on { background: var(--soft); border-color: var(--accent) }
+  .dot { position: absolute; right: calc(12 * var(--s)); top: calc(13 * var(--s)); width: calc(20 * var(--s)); height: calc(20 * var(--s)); border-radius: 50%; border: 5px solid var(--line) }
+  .on .dot { border-color: var(--accent); background: radial-gradient(var(--accent) 42%, transparent 46%) }
+  .has { display: flex; gap: calc(7 * var(--s)); margin-top: calc(9 * var(--s)); font-size: calc(13 * var(--s)); line-height: 1.35; color: var(--ink2); --fs: 16 } .has i { color: #22B45E; flex: none }
+  #plans { display: grid; grid-template-columns: 1fr 1fr; gap: calc(12 * var(--s)); padding: calc(14 * var(--s)) }
+  #topups { display: grid; grid-template-columns: 1fr 1fr; gap: calc(11 * var(--s)); padding: calc(14 * var(--s)) }
+  #topups .card { padding: calc(10 * var(--s)) calc(14 * var(--s)); display: flex; flex-direction: column; justify-content: center }
+  #extend { padding: calc(18 * var(--s)) }
+  #days { display: flex; gap: calc(5 * var(--s)); margin: calc(18 * var(--s)) 0 calc(8 * var(--s)) }
+  #days div { flex: 1; height: calc(38 * var(--s)); border-radius: calc(9 * var(--s)); background: var(--card2); position: relative; overflow: hidden }
+  #days span { position: absolute; inset: 0; display: grid; place-items: center; font-weight: 600; font-size: calc(14 * var(--s)) }
+  #days b { position: absolute; left: 0; top: 0; bottom: 0; background: #1E4FA8 } #days #added { background: #178745 }
+  #pay { position: absolute; left: 0; right: 0; bottom: 0; background: var(--card); border-top: 2px solid var(--line); padding: calc(10 * var(--s)) calc(18 * var(--s)) calc(14 * var(--s)) }
+  #pay .line { display: flex; justify-content: space-between; font-size: calc(13 * var(--s)); color: var(--ink3); margin-bottom: calc(8 * var(--s)) } #pay .line span:last-child { font: 600 calc(14 * var(--s)) Mono; color: var(--ink) }
+  .btn { height: calc(46 * var(--s)); border-radius: calc(11 * var(--s)); background: var(--action); color: #fff; display: flex; align-items: center; justify-content: center; gap: calc(8 * var(--s)); font-weight: 600; font-size: calc(15 * var(--s)); --fs: 19 }
+  .bar { position: absolute; left: 0; right: 0; top: 0; height: calc(52 * var(--s)); background: var(--card); border-bottom: 2px solid var(--line); display: flex; align-items: center; gap: calc(11 * var(--s)); padding: 0 calc(14 * var(--s)); z-index: 2 }
+  .bar svg { width: calc(36 * var(--s)); display: block; border-radius: 50% } .bar > i { color: var(--ink3); --fs: 22 }
+  #scroll { position: absolute; left: calc(14 * var(--s)); right: calc(14 * var(--s)); bottom: 0 }
+  #scroll > div { height: calc(48 * var(--s)); display: flex; align-items: center }
+  #scroll .me { justify-content: flex-end } #scroll .mid { justify-content: center }
+  .bubble { padding: calc(8 * var(--s)) calc(13 * var(--s)); background: var(--card); border: 2px solid var(--line); border-radius: calc(13 * var(--s)); font-size: calc(14.5 * var(--s)); line-height: 1.35 }
+  .me .bubble { background: var(--soft); border-color: var(--softline) }
+  .chip { font-weight: 600; font-size: calc(12 * var(--s)); color: var(--ink3); background: var(--card2); border-radius: 99px; padding: calc(4 * var(--s)) calc(12 * var(--s)); display: flex; align-items: center; gap: calc(6 * var(--s)); --fs: 15 }
+  .chip.saved { color: var(--accent); background: var(--soft); font-size: calc(13.5 * var(--s)); padding: calc(7 * var(--s)) calc(14 * var(--s)); --fs: 18 }
+  #fixed { display: flex; flex-direction: column; justify-content: space-evenly; padding: calc(12 * var(--s)) calc(24 * var(--s)) }
+  .fix { display: flex; align-items: center; gap: calc(16 * var(--s)); --fs: 34 } .fix i { color: #22B45E }
+</style>
+<div id="caption"></div>
+<div id="panel">
+  <div class="screen" id="plans">
+    <div class="card" id="pro"><div class="dot"></div><div class="who">Pro Monthly</div><div class="price">₹59<small>for 30 days</small></div>
+      <div class="has"><i>check</i>Unlimited F&amp;O trades</div><div class="has"><i>check</i>Unlimited autopsies and What If</div><div class="has"><i>check</i>Full profit and loss history</div></div>
+    <div class="card" id="titan"><div class="dot"></div><div class="who">Titan Monthly</div><div class="price">₹99<small>for 30 days</small></div>
+      <div class="has"><i>check</i>Unlimited F&amp;O trades</div><div class="has"><i>check</i>Options strategy builder</div><div class="has"><i>check</i>Greeks and risk panel</div></div>
+  </div>
+  <div class="screen" id="topups">
+    <div class="card"><div class="who">Mini Boost</div><div class="price">₹29</div><div class="last">₹11,000 demo cash</div></div>
+    <div class="card"><div class="who">Boost</div><div class="price">₹49</div><div class="last">₹1,00,000 demo cash</div></div>
+    <div class="card"><div class="who">Plus</div><div class="price">₹79</div><div class="last">₹5,00,000 demo cash</div></div>
+    <div class="card"><div class="who">Max</div><div class="price">₹99</div><div class="last">₹10,00,000 demo cash</div></div>
+  </div>
+  <div class="screen" id="extend">
+    <div class="who" id="until"></div><div class="last">It does not renew by itself.</div>
+    <div id="days"><div><b id="left"></b><span>30 days</span></div><div><b id="added"></b><span id="more">+30 days</span></div></div>
+    <div id="pay"><div class="line"><span>Pro Monthly · 30 more days</span><span>₹59</span></div><div class="btn" id="buy"><i>phone</i>Pay with UPI</div></div>
+  </div>
+  <div class="screen" id="saved">
+    <div class="bar"><i>back</i><div data-p="asha"></div><div class="who">Asha</div></div>
+    <div id="scroll">
+      <div class="mid"><div class="chip saved"><i>phone</i>Saved on your phone</div></div>
+      <div class="mid"><div class="chip">12 November</div></div>
+      <div><div class="bubble">Ready for your first trade?</div></div>
+      <div class="me"><div class="bubble">Yes, starting with 10 shares</div></div>
+      <div class="mid"><div class="chip">3 December</div></div>
+      <div><div class="bubble">Your stop-loss saved you today</div></div>
+      <div class="me"><div class="bubble">Lesson learned 😅</div></div>
+      <div class="mid"><div class="chip">Today</div></div>
+      <div><div class="bubble">Happy New Year! 🎉</div></div>
+      <div class="me"><div class="bubble">Same to you, Asha</div></div>
+    </div>
+  </div>
+  <div class="screen" id="fixed">
+    <div class="fix"><i>done</i><div><div class="who">Titans chat</div><div class="last">Leaving while messages load</div></div></div>
+    <div class="fix"><i>done</i><div><div class="who">Email sign-in</div><div class="last">Closing the screen while signing in</div></div></div>
+    <div class="fix"><i>done</i><div><div class="who">Support tickets</div><div class="last">Leaving while the list loads</div></div></div>
+  </div>
+</div>
+<div id="touch"></div>
+<script>
+const ICON = ICONS_PLACEHOLDER;
+const SCENES = [
+  { id: 'plans', for: 4.6, caption: 'Pro and Titan, now under ₹100' }, // PR 84
+  { id: 'topups', for: 4.2, caption: 'Every top-up is under ₹100 too' }, // PR 84
+  { id: 'extend', for: 5, caption: 'Buy again to add 30 days' }, // PR 84
+  { id: 'saved', for: 4.8, caption: 'Older chats stay saved on your phone' }, // PR 79
+  { id: 'fixed', for: 3.8, caption: 'These crashes are fixed' }, // PR 82; Support tickets is PR 83
+];
+const LOOP = SCENES.reduce((n, s) => n + s.for, 0);
+const $ = (q, el = document) => el.querySelector(q);
+const clamp = x => Math.min(1, Math.max(0, x));
+const p = (t, a, b) => clamp((t - a) / (b - a));
+const out = x => 1 - (1 - x) ** 3;
+const inOut = x => x < .5 ? 4 * x ** 3 : 1 - (-2 * x + 2) ** 3 / 2;
+const face = (bg, skin, hair, shirt, long) => `<svg viewBox="0 0 60 60"><g><rect width="60" height="60" fill="${bg}"/>
+  ${long ? `<path d="M15 27a15 16 0 0 1 30 0v18H15z" fill="${hair}"/>` : ''}
+  <rect x="25" y="36" width="10" height="12" fill="${skin}"/><path d="M10 62c0-12 8-16 20-16s20 4 20 16z" fill="${shirt}"/>
+  <ellipse cx="30" cy="29" rx="11" ry="13" fill="${skin}"/>
+  <path d="${long ? 'M18 28c0-12 5-15 12-15s12 3 12 15c-3-6-9-9-14-9-4 0-8 4-10 9z' : 'M18 26c-1-11 5-14 12-14s13 3 12 14l-3-5H21z'}" fill="${hair}"/>
+  <circle cx="26" cy="29" r="1.2" fill="#222"/><circle cx="34" cy="29" r="1.2" fill="#222"/>
+  <path d="M26.500 35q3.500 3 7 0" stroke="#222" stroke-width="1.200" fill="none" stroke-linecap="round"/></g></svg>`;
+const people = { asha: face('#FDC572', '#DFA27C', '#2A1B18', '#2457A8', true), ravi: face('#74BDC8', '#8D5F41', '#15120F', '#D0443C', false),
+  meera: face('#C9ABE8', '#F0C3A0', '#5B3423', '#28835A', true) };
+for (const el of document.querySelectorAll('[data-p]')) el.innerHTML = people[el.dataset.p];
+for (const el of document.querySelectorAll('i')) el.textContent = ICON[el.textContent] ?? el.textContent;
+const at = (q, fx = .5) => { const r = $(q).getBoundingClientRect(); return [r.left + r.width * fx, r.top + r.height * .5]; };
+const press = (q, t, when) => { $(q).style.scale = 1 - .06 * Math.sin(Math.PI * p(t, when, when + .2)); };
+const arrive = (q, t, first, gap) => document.querySelectorAll(q).forEach((el, i) => {
+  const a = p(t, first + i * gap, first + .3 + i * gap);
+  el.style.opacity = a; el.style.translate = `0 ${18 * (1 - out(a))}px`;
+});
+
+// Each draws its scene `t` seconds in, and returns where the finger is: [from, to, x, y].
+const draw = {
+  plans(t) {
+    $('#pro').className = t >= 1.3 && t < 2.8 ? 'card on' : 'card';
+    $('#titan').className = t >= 2.8 ? 'card on' : 'card';
+    return t < 2 ? [1, 1.4, ...at('#pro .dot')] : [2.5, 2.9, ...at('#titan .dot')];
+  },
+  topups(t) { arrive('#topups .card', t, .3, .35); },
+  extend(t) {
+    press('#buy', t, 1.8);
+    const a = inOut(p(t, 2.2, 2.9));
+    $('#until').textContent = `Your Pro plan runs until ${a < 1 ? '30 Jan' : '1 Mar'}`;
+    $('#left').style.width = '100%';
+    $('#added').style.width = a * 100 + '%';
+    $('#more').style.color = a > .5 ? '#fff' : 'var(--ink5)';
+    return [1.5, 1.95, ...at('#buy')];
+  },
+  saved(t) {
+    // The finger drags down, and the chat follows it back in time.
+    const pull = inOut(p(t, 1.2, 2.9));
+    $('#scroll').style.translate = `0 calc(${-8 + 303 * pull} * var(--s))`;
+    return [.9, 2.95, 900, 330 + 260 * pull];
+  },
+  fixed(t) { arrive('.fix', t, .3, .4); },
+};
+const FADE = .27;
+function render(t) {
+  let start = 0, i = 0;
+  while (t >= start + SCENES[i].for - 1e-6) start += SCENES[i++].for;
+  const now = SCENES[i], last = SCENES[(i + SCENES.length - 1) % SCENES.length], u = t - start, a = p(u, 0, FADE);
+  for (const s of SCENES) $('#' + s.id).style.display = 'none';
+  // The new scene fades in over the end of the one before, so the loop has no seam.
+  if (a < 1) { Object.assign($('#' + last.id).style, { display: '', opacity: 1, zIndex: 0 }); draw[last.id](last.for); }
+  Object.assign($('#' + now.id).style, { display: '', opacity: a, zIndex: 1 });
+  $('#caption').textContent = u < FADE / 2 ? last.caption : now.caption;
+  $('#caption').style.opacity = Math.abs(a - .5) * 2;
+  const finger = draw[now.id](u);
+  $('#touch').style.display = finger ? '' : 'none';
+  if (!finger) return;
+  const [from, to, x, y] = finger;
+  Object.assign($('#touch').style, { left: x + 'px', top: y + 'px', opacity: out(p(u, from, from + .2)) * (1 - p(u, to, to + .18)), scale: 1.35 - .35 * out(p(u, from, from + .2)) });
+}
+</script>
