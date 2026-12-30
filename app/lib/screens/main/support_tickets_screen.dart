@@ -30,17 +30,17 @@ class _SupportTicketsScreenState extends State<SupportTicketsScreen> {
     setState(() => _loading = true);
     try {
       final data = await _supabase.getSupportTickets();
+      if (!mounted) return;
       setState(() {
         _tickets = data;
         _loading = false;
       });
     } catch (e) {
+      if (!mounted) return;
       setState(() => _loading = false);
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Failed to load tickets: $e')),
-        );
-      }
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Failed to load tickets: $e')),
+      );
     }
   }
 
@@ -60,15 +60,14 @@ class _SupportTicketsScreenState extends State<SupportTicketsScreen> {
     try {
       await _supabase.toggleTicketResolved(ticketId, newResolved);
     } catch (e) {
+      if (!mounted) return;
       // Revert on failure
       setState(() {
         _tickets[index] = {...ticket, 'resolved': currentResolved};
       });
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Failed to update ticket: $e')),
-        );
-      }
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Failed to update ticket: $e')),
+      );
     }
   }
 
@@ -91,7 +90,7 @@ class _SupportTicketsScreenState extends State<SupportTicketsScreen> {
           ? FloatingActionButton.extended(
               onPressed: () async {
                 await showReportIssueSheet(context);
-                _load();
+                if (mounted) _load();
               },
               icon: const Icon(Icons.add_rounded),
               label: const Text('Report an issue'),

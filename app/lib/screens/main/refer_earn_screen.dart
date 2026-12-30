@@ -64,6 +64,7 @@ class _ReferEarnScreenState extends State<ReferEarnScreen> {
           'status': 'claimed', // Auto-claimed/credited instantly to main wallet balance on signup
         });
       }
+      if (!mounted) return;
       setState(() {
         _referredFriends = mappedFriends;
         _claimedBalance = totalEarned;
