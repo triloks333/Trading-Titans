@@ -110,6 +110,10 @@ class _DashboardScreenState extends State<DashboardScreen> {
   int _unread = 0;
   // True for a user who has never placed an order: shows the first trade card.
   bool _needsFirstTrade = false;
+
+  /// True only while the home tour is showing or about to show. The tour steps
+  /// are built only then: see [TitanShowcase.enabled].
+  bool _tourActive = false;
   String _range = '1M';
   Timer? _pollTimer;
   // Index strip auto-advances one chip every 10 s, wrapping to the start.
@@ -302,9 +306,14 @@ class _DashboardScreenState extends State<DashboardScreen> {
       await prefs.setBool('dashboard_tour_seen', true);
       if (replay) await prefs.remove('pending_tour_replay');
       if (!mounted) return;
+      setState(() => _tourActive = true);
+      // Let the frame that builds the tour steps, and their own set-up after it,
+      // finish before the tour starts.
+      await WidgetsBinding.instance.endOfFrame;
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted) ShowcaseView.get().startShowCase([_alertsKey, _valueKey, _actionsKey, _pulseKey]);
       });
+      WidgetsBinding.instance.scheduleFrame();
     } catch (_) {}
   }
 
@@ -422,6 +431,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
         ),
         const SizedBox(width: 8),
         TitanShowcase(
+          enabled: _tourActive,
           showcaseKey: _alertsKey,
           title: 'Notifications',
           description: 'Order fills, price alerts and announcements land here.',
@@ -475,6 +485,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
   }
 
   Widget _indexStrip() => TitanShowcase(
+        enabled: _tourActive,
         showcaseKey: _pulseKey,
         title: 'Market pulse',
         description: 'Live index and crypto prices. Tap one to open its chart.',
@@ -533,6 +544,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
       padding: const EdgeInsets.fromLTRB(AppSpacing.lg, 18, AppSpacing.lg, 12),
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         TitanShowcase(
+          enabled: _tourActive,
           showcaseKey: _valueKey,
           title: 'Portfolio value',
           description: 'Demo cash plus the live value of your open positions, with today\'s and all-time P&L.',
@@ -703,6 +715,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
       }),
     ];
     return TitanShowcase(
+      enabled: _tourActive,
       showcaseKey: _actionsKey,
       title: 'Tools',
       description: 'Search markets, check orders, or study your trades with What-If, Autopsy and Analytics.',
