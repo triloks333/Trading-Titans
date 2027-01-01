@@ -19,7 +19,7 @@ import {
   scalePrices,
 } from './aggregate'
 import { DEFAULT_PERIOD, periodFor, periodsFor } from './periods'
-import { cacheKeyFor, historySymbol } from './symbols'
+import { cacheKeyFor, historySymbol, isOption } from './symbols'
 import type { Candle, Sample } from './types'
 
 let checks = 0
@@ -299,22 +299,20 @@ check('scaling moves every price and no timestamp', () => {
   assert.equal(scalePrices(bars, 1), bars)
 })
 
-check('an option charts its underlying, and hyphenated equities survive', () => {
-  // The app's own option format. Yahoo has no listing for the contract, so
-  // sending it verbatim drew nothing at all on the option detail screen.
-  assert.equal(historySymbol('NIFTY-2026-09-30-25000-CE', 'stock'), '^NSEI')
-  assert.equal(historySymbol('RELIANCE-2026-09-30-1400-PE', 'stock'), 'RELIANCE')
+check('an option charts its own premium, and hyphenated equities survive', () => {
+  assert.equal(historySymbol('WIPRO-2026-12-29-177.5-PE', 'stock'), 'WIPRO-2026-12-29-177.5-PE')
+  assert.equal(historySymbol('BAJAJ-AUTO-2026-12-29-9000-CE', 'stock'), 'BAJAJ-AUTO-2026-12-29-9000-CE')
+  assert.equal(historySymbol('NSE:TATASTEEL26DEC150PE', 'stock'), 'TATASTEEL26DEC150PE')
+  // The history feed knows an index only by its caret name.
+  assert.equal(historySymbol('NIFTY-2026-09-30-25000-CE', 'stock'), '^NSEI-2026-09-30-25000-CE')
 
-  // Real NSE tickers containing a hyphen: splitting on the first one would send
-  // the chart to an instrument that does not exist.
-  assert.equal(historySymbol('BAJAJ-AUTO', 'stock'), 'BAJAJ-AUTO')
-  assert.equal(historySymbol('NAM-INDIA', 'stock'), 'NAM-INDIA')
-
-  // And the drawn instrument is still the one being priced.
-  assert.equal(
-    cacheKeyFor(historySymbol('NIFTY-2026-09-30-25000-CE', 'stock'), 'stock'),
-    cacheKeyFor('NIFTY-2026-09-30-25000-CE', 'stock'),
-  )
+  // Real NSE tickers that look a little like contracts.
+  for (const share of ['BAJAJ-AUTO', 'NAM-INDIA', '360ONE', 'RELIANCE', 'NYKAACE']) {
+    assert.equal(historySymbol(share, 'stock'), share)
+    assert.equal(isOption(share, 'stock'), false, share)
+  }
+  assert.equal(isOption('360ONE26DEC1000CE', 'stock'), true)
+  assert.equal(isOption('BTC', 'crypto'), false)
 })
 
 check('quote keys collapse to what refresh-quotes actually stores', () => {

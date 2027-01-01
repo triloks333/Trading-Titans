@@ -7,6 +7,7 @@
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mobile/screens/main/compete_screen.dart';
+import 'package:mobile/widgets/titan_avatar.dart';
 
 void main() {
   group('avatarInitial', () {

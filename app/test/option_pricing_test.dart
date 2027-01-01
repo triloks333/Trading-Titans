@@ -4,7 +4,7 @@
 // bug we just fixed).
 
 import 'package:flutter_test/flutter_test.dart';
-import 'package:glados/glados.dart' hide test, group, expect;
+import 'package:glados/glados.dart' hide setUp, tearDown, test, group, expect;
 import 'package:mobile/core/option_pricing.dart';
 
 void main() {
@@ -76,6 +76,47 @@ void main() {
             reason: 'call premium should not fall as spot rises');
         prev = p;
       }
+    });
+  });
+
+  group('volatility from the last NSE close', () {
+    // The same cases as option_vol_test.ts: the app and the order engine must pick alike.
+    const points = <VolPoint>[
+      (expiry: '2026-12-29', strike: 200, vol: 0.33),
+      (expiry: '2026-12-29', strike: 205, vol: 0.36),
+      (expiry: '2027-01-28', strike: 205, vol: 0.29),
+    ];
+    final dec = DateTime(2026, 12, 29);
+    double? pick(DateTime? expiry, double strike) => OptionPricing.contractVol('WIPRO', expiry, strike);
+    double mark(double spot, {double days = 7}) => OptionPricing.positionMark(
+        instrumentType: 'OPTION', optionType: 'CE', strike: 205, spot: spot, daysToExpiry: days,
+        entryPrice: 4.95, underlying: 'WIPRO', expiry: dec);
+    setUp(() => OptionPricing.setVols('WIPRO', points));
+    tearDown(() => OptionPricing.setVols('WIPRO', const []));
+
+    test('a strike uses its own, else the nearest strike of that expiry', () {
+      expect(pick(dec, 205), 0.36);
+      expect(pick(dec, 260), 0.36);
+      expect(pick(dec, 202.5), 0.33, reason: 'the lower strike on a tie');
+      OptionPricing.setVols('WIPRO', points.reversed.toList());
+      expect(pick(dec, 202.5), 0.33);
+    });
+
+    test('no close to read from means none, and index names match', () {
+      expect(pick(DateTime(2027, 2, 25), 205), isNull);
+      expect(pick(null, 205), isNull);
+      expect(OptionPricing.contractVol('TCS', dec, 205), isNull);
+      for (final (name, key) in [('^NSEI', 'NIFTY'), ('NIFTY 50', 'NIFTY'), ('^NSEBANK', 'BANKNIFTY'), ('WIPRO.NS', 'WIPRO')]) {
+        expect(OptionPricing.volKey(name), key);
+      }
+    });
+
+    test('the 22 December Wipro call is worth paise that move, not a stuck 0.05', () {
+      expect(mark(188.70), inInclusiveRange(0.12, 0.23)); // NSE closed it at 0.23 the day before
+      expect(mark(190.70), greaterThan(mark(188.70)));
+      expect(mark(186.70), lessThan(mark(188.70)));
+      OptionPricing.setVols('WIPRO', const []);
+      expect(mark(188.70), 0.05, reason: 'the old price, until the numbers load');
     });
   });
 

@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:flutter/material.dart';
 import '../core/theme.dart';
 
@@ -11,6 +13,7 @@ import '../core/theme.dart';
 /// session, so repeated views are instant. Use full `Image.network` (no
 /// downsample) for full-screen/zoomable views where max resolution matters.
 class AppNetworkImage extends StatelessWidget {
+  /// A web address, or the `file:` address of a photo saved on this phone.
   final String url;
   final double? height;
   final double? width;
@@ -31,6 +34,17 @@ class AppNetworkImage extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    if (url.startsWith('file:')) {
+      return Image.file(
+        File.fromUri(Uri.parse(url)),
+        height: height,
+        width: width,
+        fit: fit,
+        cacheWidth: cacheWidth,
+        gaplessPlayback: true,
+        errorBuilder: _broken,
+      );
+    }
     return Image.network(
       url,
       height: height,
@@ -52,13 +66,15 @@ class AppNetworkImage extends StatelessWidget {
           ),
         );
       },
-      errorBuilder: (context, error, stack) => Container(
+      errorBuilder: _broken,
+    );
+  }
+
+  Widget _broken(BuildContext context, Object error, StackTrace? stack) => Container(
         height: height ?? 60,
         width: width,
         color: AppColors.birch,
         alignment: Alignment.center,
         child: Icon(Icons.broken_image_outlined, size: 22, color: AppColors.ink4),
-      ),
-    );
-  }
+      );
 }

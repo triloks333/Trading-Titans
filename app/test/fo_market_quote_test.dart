@@ -59,6 +59,10 @@ void main() {
     });
 
     test('returns null for normal cash equities', () {
+      final dashed = MarketService.parseDerivative('BAJAJ-AUTO-2026-12-29-9000-CE');
+      expect((dashed?.underlying, dashed?.strikePrice), ('BAJAJ-AUTO', 9000));
+      final index = MarketService.parseDerivative('^NSEI-2026-12-29-24500-PE');
+      expect((index?.underlying, index?.expiryDate), ('^NSEI', '2026-12-29'));
       expect(MarketService.parseDerivative('RELIANCE'), isNull);
       expect(MarketService.parseDerivative('NSE:TCS-EQ'), isNull);
       expect(MarketService.parseDerivative('BTC'), isNull);

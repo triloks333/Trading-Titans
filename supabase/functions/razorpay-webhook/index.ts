@@ -420,11 +420,28 @@ async function creditSubscriptionOrder(
 
   const now = new Date();
   const durationDays = plan.billing_interval === "annual" ? 365 : plan.billing_interval === "weekly" ? 7 : 30;
-  const periodEnd = new Date(now.getTime() + durationDays * 24 * 60 * 60 * 1000);
+
+  // Bought again before the running plan or pass of this tier ends: the new days
+  // start when the current ones run out, so nothing already paid for is lost.
+  // This order's own row is left out, so a webhook retry gives the same answer.
+  const { data: running, error: runErr } = await supabase
+    .from("subscriptions")
+    .select("current_period_end")
+    .eq("user_id", row.user_id)
+    .eq("tier", plan.tier)
+    .eq("status", "active")
+    .neq("provider_subscription_id", subId)
+    .gt("current_period_end", now.toISOString())
+    .order("current_period_end", { ascending: false })
+    .limit(1)
+    .maybeSingle();
+  if (runErr) throw new Error(runErr.message);
+  const periodStart = running ? new Date(running.current_period_end) : now;
+  const periodEnd = new Date(periodStart.getTime() + durationDays * 24 * 60 * 60 * 1000);
 
   const { error: chargeErr } = await supabase.rpc("apply_subscription_charge", {
     p_provider_subscription_id: subId,
-    p_period_start: now.toISOString(),
+    p_period_start: periodStart.toISOString(),
     p_period_end: periodEnd.toISOString(),
   });
   if (chargeErr) throw new Error(chargeErr.message);

@@ -1,8 +1,14 @@
-"""Turns the in-app "update available" dialog on, or off.
+"""Turns the in-app "update available" prompt on, or off.
 
-The dialog is driven by `app_config`, NOT by the app binary. There is no call to
-Google Play anywhere in the app, so shipping a build to Play does not by itself
-tell anyone an update exists — this row does:
+What it does depends on the version a person has installed:
+
+  * 2.1.2 and older: a popup that BLOCKS the app until they update. It is driven
+    only by `app_config`, so nothing appears until this script is run.
+  * 2.1.3 and newer: an optional Update button on Home. Google Play itself says
+    when there is an update, so this script is not needed. The row is only the
+    fallback where Play can't answer (iPhone, sideloaded builds).
+
+For the older versions this row decides:
 
     soft update fires when  min_supported_version <= installed < latest_version
 
@@ -204,8 +210,8 @@ else:
     after = show("after")
     print(
         f"\nSoft-update prompt armed at {target}."
-        f"\nAnyone on a version name below {target} sees the dialog ~2s after the"
-        f"\nhome screen loads. Anyone on {target} or above sees nothing."
+        f"\nAnyone on 2.1.2 or older gets the blocking popup ~2s after Home loads."
+        f"\nFrom 2.1.3 on it is only an optional Update button. {target} sees nothing."
     )
     print(f"min_supported_version untouched at {after.get('min_supported_version')} "
           "(no hard gate).")

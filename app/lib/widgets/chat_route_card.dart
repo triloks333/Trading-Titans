@@ -39,7 +39,7 @@ class ChatRouteMeta {
     ChatRouteMeta(
       slashCommand: '/top-up',
       title: 'Top-Up Demo Capital',
-      subtitle: 'Instant virtual cash packs starting ₹199',
+      subtitle: 'Instant virtual cash packs',
       icon: Icons.bolt_rounded,
       buttonLabel: 'Open Top-Up',
       accentColor: AppColors.goldDeep,
@@ -48,11 +48,11 @@ class ChatRouteMeta {
       ),
     ),
     ChatRouteMeta(
-      slashCommand: '/mentorship',
-      title: 'VIP Mentorship & Plans',
-      subtitle: 'Live 1-on-1 sessions with founders (Wed & Sat)',
+      slashCommand: '/plans',
+      title: 'Pro & Titan Plans',
+      subtitle: 'Unlimited F&O trades, full history and more',
       icon: Icons.workspace_premium_rounded,
-      buttonLabel: 'View VIP Pass',
+      buttonLabel: 'View Plans',
       accentColor: AppColors.violet,
       onOpen: (context) => Navigator.of(context).push(
         MaterialPageRoute(builder: (_) => const SubscribeScreen(initialTabIndex: 0)),

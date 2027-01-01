@@ -74,15 +74,75 @@ async function staleOnly(supabase: any, universe: UniverseEntry[]): Promise<Univ
   return universe.filter((u) => !fresh.has(`${u.symbol}\u001f${u.market}`));
 }
 
+/// A symbol whose lookup fails for good this many times in a row is then tried
+/// only once per BACKOFF_MS. IPHL and CREDENT (SME listings Yahoo does not
+/// carry) were looked up every minute, about 750 failed calls a day each.
+const BACKOFF_AFTER = 5;
+const BACKOFF_MS = 60 * 60 * 1000;
+/// Errors that mean "there is no price for this symbol", not a passing hiccup.
+/// Throttles (429), timeouts and 5xx never start a backoff.
+const DEFINITIVE = new Set(["http_404", "no_price"]);
+
+type FailState = Map<string, { count: number; last: number }>;
+const fkey = (u: { symbol: string; market: string }) => `${u.symbol}\u001f${u.market}`;
+
+async function loadFailures(supabase: any): Promise<FailState> {
+  const out: FailState = new Map();
+  const { data, error } = await supabase
+    .from("quote_failures").select("symbol, market, fail_count, last_failed_at");
+  if (error || !Array.isArray(data)) return out;
+  for (const r of data) {
+    out.set(fkey(r), { count: r.fail_count ?? 0, last: new Date(r.last_failed_at).getTime() });
+  }
+  return out;
+}
+
+export function isBackedOff(fails: FailState, u: { symbol: string; market: string }, now = Date.now()): boolean {
+  const f = fails.get(fkey(u));
+  return !!f && f.count >= BACKOFF_AFTER && now - f.last < BACKOFF_MS;
+}
+
+async function recordOutcomes(
+  supabase: any,
+  fails: FailState,
+  ok: { symbol: string; market: string }[],
+  bad: { u: { symbol: string; market: string }; err: string }[],
+): Promise<void> {
+  const nowIso = new Date().toISOString();
+  const upserts = bad.filter((b) => DEFINITIVE.has(b.err)).map((b) => ({
+    symbol: b.u.symbol,
+    market: b.u.market,
+    fail_count: (fails.get(fkey(b.u))?.count ?? 0) + 1,
+    last_failed_at: nowIso,
+    last_error: b.err,
+  }));
+  if (upserts.length > 0) {
+    await supabase.from("quote_failures").upsert(upserts, { onConflict: "symbol,market" });
+  }
+  // One good answer ends the backoff.
+  for (const u of ok) {
+    if (fails.has(fkey(u))) {
+      await supabase.from("quote_failures").delete().eq("symbol", u.symbol).eq("market", u.market);
+    }
+  }
+}
+
 async function refreshOnce(
   supabase: any,
   universe: { symbol: string; market: string }[],
   stockOpen: boolean,
   usOpen: boolean,
-): Promise<{ refreshed: number; failed: string[] }> {
+): Promise<{
+  refreshed: number;
+  failed: string[];
+  ok: { symbol: string; market: string }[];
+  bad: { u: { symbol: string; market: string }; err: string }[];
+}> {
   const due = universe.filter((u) => isMarketOpen(u.market, stockOpen, usOpen));
   const rows: Record<string, unknown>[] = [];
   const failed: string[] = [];
+  const ok: { symbol: string; market: string }[] = [];
+  const bad: { u: { symbol: string; market: string }; err: string }[] = [];
 
   // One retry, because the common failure here is a transient upstream throttle
   // rather than a symbol that does not exist.
@@ -100,14 +160,19 @@ async function refreshOnce(
     return { u, row: null as Record<string, unknown> | null, err };
   });
   for await (const res of results) {
-    if (res.row) rows.push(res.row);
-    else failed.push(`${res.u.symbol}:${res.u.market}=${res.err}`);
+    if (res.row) {
+      rows.push(res.row);
+      ok.push(res.u);
+    } else {
+      failed.push(`${res.u.symbol}:${res.u.market}=${res.err}`);
+      bad.push({ u: res.u, err: res.err ?? "unknown" });
+    }
   }
 
   if (rows.length > 0) {
     await supabase.from("quotes_cache").upsert(rows, { onConflict: "symbol,market" });
   }
-  return { refreshed: rows.length, failed };
+  return { refreshed: rows.length, failed, ok, bad };
 }
 
 serve(async (req) => {
@@ -127,7 +192,11 @@ serve(async (req) => {
     // batch endpoint skipped, a feed outage) goes stale and is picked up here,
     // one symbol at a time, exactly as before. `?all=1` restores the old
     // refresh-everything behaviour.
-    const universe = all ? fullUniverse : await staleOnly(supabase, fullUniverse);
+    const stale = all ? fullUniverse : await staleOnly(supabase, fullUniverse);
+    // Symbols that keep failing for good are tried once an hour, not every minute.
+    const fails = await loadFailures(supabase);
+    const universe = all ? stale : stale.filter((u) => !isBackedOff(fails, u));
+    const backedOff = stale.length - universe.length;
 
     // One pass per invocation.
     //
@@ -146,6 +215,7 @@ serve(async (req) => {
     const passes = 1;
     const lastCount = pass.refreshed;
     const lastFailed = pass.failed;
+    await recordOutcomes(supabase, fails, pass.ok, pass.bad).catch(() => {});
 
     // Per-market counts make a silent skip (wrong session gate, symbol never
     // added to the universe) visible without reading the function logs.
@@ -158,7 +228,8 @@ serve(async (req) => {
     // provider-wide outage cannot bloat the response.
     return json({
       universe: fullUniverse.length,
-      stale: universe.length,
+      stale: stale.length,
+      backedOff,
       byMarket,
       refreshed: lastCount,
       failedCount: lastFailed.length,

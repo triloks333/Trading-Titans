@@ -1,4 +1,7 @@
+import 'dart:async' show unawaited;
+
 import 'package:flutter/material.dart';
+import 'package:google_fonts/google_fonts.dart';
 import 'package:flutter/foundation.dart' show defaultTargetPlatform, kIsWeb;
 import 'package:provider/provider.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
@@ -11,7 +14,9 @@ import 'services/theme_service.dart';
 import 'screens/auth/welcome_screen.dart';
 import 'screens/main/main_navigation.dart';
 import 'screens/auth/reset_password_screen.dart';
+import 'widgets/screenshot_share.dart';
 import 'widgets/update_dialogs.dart';
+import 'widgets/upgrade_sheet.dart';
 import 'widgets/web_page.dart';
 import 'package:showcaseview/showcaseview.dart';
 import 'services/firebase_service.dart';
@@ -20,16 +25,23 @@ import 'services/app_flags_service.dart';
 import 'services/plan_service.dart';
 import 'services/currency_service.dart';
 import 'services/supabase_service.dart';
+import 'services/chat_saver.dart';
 import 'services/churn_telemetry_service.dart';
+import 'services/pending_checkout.dart';
 import 'screens/auth/onboarding_screen.dart';
 import 'screens/main/convert_account_screen.dart';
 import 'package:firebase_analytics/firebase_analytics.dart';
 import 'services/price_store.dart';
 import 'core/unknown_route_sink.dart';
+import 'core/whats_new.dart';
 
 Future<void> main() async {
   ChurnTelemetryService.processStart = DateTime.now();
   WidgetsFlutterBinding.ensureInitialized();
+  // Every font ships in assets/fonts. Downloading them failed on weak networks
+  // and filed an error each time (Sentry TRADING-TITANS-A).
+  GoogleFonts.config.allowRuntimeFetching = false;
+  await skipWhatsNewOnFreshInstall(); // First: it looks for empty preferences.
   await Supabase.initialize(
     url: supabaseUrl,
     anonKey: supabaseAnonKey,
@@ -56,6 +68,10 @@ Future<void> main() async {
 /// Both are safe to call repeatedly: the flag read is a plain select, and
 /// `touch_login_streak()` is a no-op once it has already counted today.
 Future<void> _refreshSessionState() async {
+  // First and not awaited: someone back from a UPI app is waiting for this.
+  PendingCheckout.onPaid = _checkoutPaid;
+  PendingCheckout.onUnpaid = _checkoutUnpaid;
+  unawaited(PendingCheckout.recover());
   await AppFlagsService.instance.refresh();
   // Before anything prices a derivative: an exchange holiday closes the Indian
   // session, and a closed session is what stops synthetic F&O prices drifting
@@ -68,6 +84,42 @@ Future<void> _refreshSessionState() async {
   await PlanService.instance.refresh();
   await SupabaseService().touchLoginStreak();
   await SupabaseService().recordPlatform(platformTag());
+  // Last: it can take a while, and nothing on screen waits for it.
+  await ChatSaver.instance.run();
+}
+
+Future<void> _checkoutPaid() async {
+  await PlanService.instance.refresh();
+  final ctx = AuthService.navigatorKey.currentContext;
+  if (ctx == null || !ctx.mounted) return;
+  await ctx.read<AuthService>().refreshUser();
+  if (!ctx.mounted) return;
+  ScaffoldMessenger.maybeOf(ctx)
+    ?..hideCurrentSnackBar()
+    ..showSnackBar(const SnackBar(
+      content: Text('Payment confirmed. Your purchase has been added to your account.'),
+      duration: Duration(seconds: 6),
+      behavior: SnackBarBehavior.floating,
+    ));
+}
+
+void _checkoutUnpaid() {
+  final ctx = AuthService.navigatorKey.currentContext;
+  if (ctx == null || !ctx.mounted) return;
+  ScaffoldMessenger.maybeOf(ctx)?.showSnackBar(SnackBar(
+    content: const Text(
+        'We have not received your payment yet. If money left your account, your purchase will be added automatically.'),
+    duration: const Duration(seconds: 10),
+    persist: false,
+    behavior: SnackBarBehavior.floating,
+    action: SnackBarAction(
+      label: 'See plans',
+      onPressed: () {
+        final nav = AuthService.navigatorKey.currentContext;
+        if (nav != null && nav.mounted) openPlans(nav);
+      },
+    ),
+  ));
 }
 
 /// The platform name for `record_platform`.
@@ -192,7 +244,7 @@ class TradingTitansApp extends StatelessWidget {
                   ChurnTelemetryService.instance.recordScrollNotification(n);
                   return false;
                 },
-                child: webShell(child),
+                child: ScreenshotShare(enabled: hasAppChrome, child: webShell(child)),
               ),
             ),
             home: AppLifecycleGate(child: homeWidget),

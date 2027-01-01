@@ -11,6 +11,7 @@
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mobile/services/chat_service.dart';
+import 'package:mobile/services/notification_service.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 PostgrestException _pg(String message) =>
@@ -203,6 +204,49 @@ void main() {
       expect(m.isEdited, isFalse);
       expect(m.editedAt, isNull);
     });
+  });
+
+  group('replies', () {
+    Map<String, dynamic> row(Map<String, dynamic> extra) => {
+          'id': 'a', 'user_id': 'u', 'kind': 'text', 'body': 'hi',
+          'created_at': '2026-09-14T10:00:00Z', ...extra,
+        };
+
+    test('an ordinary message is not a reply', () {
+      expect(ChatMessage.fromRow(row({})).isReply, isFalse);
+    });
+
+    test('a reply carries a one-line quote of the original', () {
+      final m = ChatMessage.fromRow(row({
+        'reply_to_id': 'b', 'reply_author_name': 'Asha', 'reply_body': 'one\n two', 'reply_kind': 'text',
+      }));
+      expect(m.isReply, isTrue);
+      expect(m.replyAuthorName, 'Asha');
+      expect(m.replySnippet, 'one two');
+    });
+
+    test('a photo without a caption and a removed original still read clearly', () {
+      expect(ChatMessage.fromRow(row({'reply_to_id': 'b', 'reply_kind': 'image'})).replySnippet, 'Photo');
+      expect(ChatMessage.fromRow(row({'reply_to_id': 'b'})).replySnippet, 'Message removed');
+    });
+
+    test('the tray Reply button finds the message it answers', () {
+      expect(NotificationService.chatMessageIdFrom('{"type":"chat","message_id":"m1"}'), 'm1');
+      for (final bad in [null, '', 'nonsense', '[]', '{}', '{"message_id":""}']) {
+        expect(NotificationService.chatMessageIdFrom(bad), isNull, reason: '$bad');
+      }
+    });
+  });
+
+  test('members can tag the people on screen, once each, but not themselves', () {
+    ChatMessage from(String id, String? name) => ChatMessage(
+        id: id, userId: id, kind: 'text', createdAt: DateTime(2026), authorName: name);
+    final room = [from('1', 'Asha Rao'), from('me', 'Me'), from('1', 'Asha Rao'), from('2', 'Ravi'), from('3', null)];
+    List<String> names(String q) =>
+        ChatService.taggableFrom(room, myId: 'me', query: q).map((u) => u.name).toList();
+    expect(names(''), ['Asha Rao', 'Ravi']);
+    expect(names('RAO'), ['Asha Rao']);
+    expect(names('zz'), isEmpty);
   });
 
   group('contentTypeFor', () {

@@ -21,12 +21,13 @@ import '../../services/theme_service.dart';
 import '../../widgets/auth_kit.dart';
 import '../../widgets/empty_state.dart';
 import '../../widgets/error_state.dart';
+import '../../services/pending_checkout.dart';
 import '../../services/churn_telemetry_service.dart';
 
 /// Plans and top-ups, presented with a clean segmented view.
 ///
-/// Tab 0: VIP Mentorship Plans (Titan Pro ₹999 with 1-on-1 Founder Mentorship, Pro Monthly).
-/// Tab 1: One-time Demo Capital Top-Ups (Instant ₹10L, ₹5L, ₹1L non-expiring cash packs).
+/// Tab 0: Pro and Titan, bought 30 days at a time and never renewed by themselves.
+/// Tab 1: one-time demo cash top-ups.
 class SubscribeScreen extends StatefulWidget {
   final int initialTabIndex;
 
@@ -48,7 +49,6 @@ class SubscribeScreen extends StatefulWidget {
 }
 
 class _SubscribeScreenState extends State<SubscribeScreen> {
-  static const String _phonePrefKey = 'tt_checkout_phone_v1';
 
   late Future<List<PlanOption>> _plans;
   late int _selectedTab;
@@ -170,13 +170,13 @@ class _SubscribeScreenState extends State<SubscribeScreen> {
   Future<void> _loadSavedPhone() async {
     try {
       final prefs = await SharedPreferences.getInstance();
-      final local = prefs.getString(_phonePrefKey)?.trim();
+      final local = prefs.getString(SupabaseService.phonePrefKey)?.trim();
       if (local != null && local.isNotEmpty && mounted) {
         setState(() => _savedPhone = local);
       }
       final remote = await SupabaseService().getSavedPhoneNumber();
       if (remote != null && remote.isNotEmpty) {
-        await prefs.setString(_phonePrefKey, remote);
+        await prefs.setString(SupabaseService.phonePrefKey, remote);
         if (mounted) setState(() => _savedPhone = remote);
       }
     } catch (_) {}
@@ -187,6 +187,7 @@ class _SubscribeScreenState extends State<SubscribeScreen> {
     try {
       _razorpay?.clear();
     } catch (_) {}
+    PendingCheckout.release();
     super.dispose();
   }
 
@@ -233,13 +234,16 @@ class _SubscribeScreenState extends State<SubscribeScreen> {
                     }),
                   );
                 }
-                final all = snapshot.data ?? const <PlanOption>[];
+                final all = [
+                  for (final p in snapshot.data ?? const <PlanOption>[])
+                    if (p.isSoldIn(billing)) p,
+                ];
                 final hasAnnual = all.any((p) => p.isSubscription && p.billingInterval == 'annual');
                 final interval = hasAnnual && _billingInterval == 'annual' ? 'annual' : 'monthly';
-                // The 7-day pass leads the list: the ₹1 first week while the account
-                // qualifies, the ₹29 week after. Only one of the two is ever shown.
-                final passSku = plan.trialEligible ? 'pro_trial_week' : 'pro_week';
-                final pass = all.where((p) => p.sku == passSku).firstOrNull;
+                // The ₹1 first week leads the list while the account qualifies. The
+                // server still sells `pro_week` to older app versions; it is not
+                // offered here.
+                final pass = plan.trialEligible ? all.where((p) => p.sku == 'pro_trial_week').firstOrNull : null;
                 final options = _selectedTab == 0
                     ? [
                         ?pass,
@@ -247,9 +251,12 @@ class _SubscribeScreenState extends State<SubscribeScreen> {
                           ..sort((a, b) => a.pricePaise.compareTo(b.pricePaise))),
                       ]
                     : (all.where((p) => !p.isSubscription).toList()..sort((a, b) => a.pricePaise.compareTo(b.pricePaise)));
-                // Default pick: the cheapest paid subscription the user does not have, or the first top-up.
-                final selected = options.where((p) => p.sku == _selectedSku).firstOrNull ??
-                    (_selectedTab == 0 ? options.where((p) => p.tier != plan.tier).firstOrNull : options.firstOrNull);
+                // Default pick: the cheapest plan the user does not have, then one they
+                // can extend, or the first top-up.
+                final buyable = options.where((p) => !_blocked(p, plan));
+                final selected = buyable.where((p) => p.sku == _selectedSku).firstOrNull ??
+                    buyable.where((p) => !_isCurrent(p, plan)).firstOrNull ??
+                    buyable.firstOrNull;
                 return Column(children: [
                   Expanded(
                     child: ListView(padding: const EdgeInsets.fromLTRB(AppSpacing.lg, 0, AppSpacing.lg, 12), children: [
@@ -258,21 +265,22 @@ class _SubscribeScreenState extends State<SubscribeScreen> {
                         if (_offers[p.sku] != null) _offerBanner(_offers[p.sku]!, p, billing),
                       if (billing != Money.display) _currencyNote(billing),
                       if (_selectedTab == 0 && hasAnnual) _intervalToggle(),
+                      if (_selectedTab == 0) ?_runningNote(plan),
                       if (_selectedTab == 0) _starterCard(plan),
                       if (options.isEmpty)
                         Padding(
                           padding: const EdgeInsets.all(AppSpacing.xl),
                           child: Text('Nothing on sale here right now.', textAlign: TextAlign.center, style: AppText.body),
                         ),
-                      for (final p in options) _planCard(p, billing, selected: p.sku == selected?.sku, current: _isCurrent(p, plan)),
+                      for (final p in options) _planCard(p, billing, selected: p.sku == selected?.sku, plan: plan),
                       const SizedBox(height: 4),
                       Text(
-                        'Demo cash is virtual and cannot be withdrawn. The 7-day pass is a one-time payment and does not renew. '
+                        'Demo cash is virtual and cannot be withdrawn. Every plan is a one-time payment and does not renew by itself. '
                         'Operated by Kashivwealth Management LLP.',
                         style: AppFonts.sans(size: 11, color: AppColors.ink4, height: 1.45),
                       ),
                       const SizedBox(height: 12),
-                      _selectedTab == 0 ? _mentorshipFaqSection() : _topUpFaqSection(),
+                      _selectedTab == 0 ? _plansFaqSection() : _topUpFaqSection(),
                     ]),
                   ),
                   _footer(selected, billing, plan),
@@ -499,8 +507,9 @@ class _SubscribeScreenState extends State<SubscribeScreen> {
     'topup_max': 'topup_max_999',
   };
 
-  Widget _planCard(PlanOption p, Currency billing, {required bool selected, required bool current}) {
-    final titan = p.tier == 'titan' || p.pricePaise >= 79900;
+  Widget _planCard(PlanOption p, Currency billing, {required bool selected, required PlanService plan}) {
+    final current = _isCurrent(p, plan);
+    final titan = p.tier == 'titan';
     final features = p.isWeekPass
         ? const [
             'Everything in Pro for 7 days',
@@ -511,30 +520,30 @@ class _SubscribeScreenState extends State<SubscribeScreen> {
           ]
         : p.isSubscription
             ? [
-                if (titan) 'Twice-weekly live 1-on-1 mentorship with founders (Wed & Sat)',
                 titan ? 'Unlimited F&O trades' : 'Unlimited F&O trades (free: 3 a month)',
                 if (titan) 'Options strategy builder with payoff chart and one-tap basket orders',
                 if (titan) 'Greeks and "what if NIFTY moves" risk panel',
                 'Unlimited trade autopsies and What-If simulations',
                 'Full P&L history, all chart ranges, unlimited alerts and watchlists',
                 'Weekly coach report, ${titan ? 'Titan' : 'Pro'} league and follow top traders',
-                if (p.monthlyStipend > 0) '${Money.wallet(p.monthlyStipend)} virtual capital added every month',
+                if (p.monthlyStipend > 0) '${Money.wallet(p.monthlyStipend)} virtual capital added with every ${p.billingInterval == 'annual' ? 'year' : 'month'} you buy',
                 '${p.tier.toUpperCase()} VIP badge across chat & leaderboards',
               ]
             : ['${Money.wallet(p.cashGrant)} demo cash added instantly', 'Never expires · usable for F&O trading'];
     final tag = current
         ? 'CURRENT'
+        : _blocked(p, plan)
+            ? 'IN TITAN'
         : p.isWeekPass
-            ? (p.sku == 'pro_trial_week' ? 'FIRST WEEK ₹1' : '7 DAYS')
+            ? 'FIRST WEEK ${p.priceLabel(billing)}'
         : p.isSubscription
             ? (titan ? 'FLAGSHIP' : 'POPULAR')
-            : p.pricePaise >= 99900
-                ? 'BEST VALUE'
-                : p.pricePaise >= 49900
-                    ? 'PRO PACK'
-                    : p.sku == 'topup_mini' || p.pricePaise <= 3000
-                        ? 'TOP-UP'
-                        : 'STARTER PACK';
+            : switch (p.sku) {
+                'topup_max' => 'BEST VALUE',
+                'topup_plus' => 'PRO PACK',
+                'topup_boost' => 'STARTER PACK',
+                _ => 'TOP-UP',
+              };
     return _card(
       name: p.title,
       tag: tag,
@@ -548,7 +557,7 @@ class _SubscribeScreenState extends State<SubscribeScreen> {
           : p.onSale ? _wasPrice(p, billing) : null,
       approx: _approx(p, billing),
       features: features,
-      onTap: current || _busySku != null ? null : () {
+      onTap: _blocked(p, plan) || _busySku != null ? null : () {
         final cardId = _cardIds[p.sku];
         if (cardId != null) ChurnTelemetryService.instance.recordButtonTap('subscribe_card_$cardId');
         ChurnTelemetryService.instance.recordPaywallPackView(p.sku);
@@ -561,8 +570,30 @@ class _SubscribeScreenState extends State<SubscribeScreen> {
   String _per(PlanOption p) => p.isWeekPass
       ? 'for 7 days'
       : p.isSubscription
-          ? (p.billingInterval == 'annual' ? 'per year' : 'per month')
+          ? (p.billingInterval == 'annual' ? 'for 1 year' : 'for 30 days')
           : 'one-time';
+
+  static String _day(DateTime d) => DateFormat('d MMM').format(d);
+
+  /// "Your Pro plan runs until 30 Jan", for a running plan or 7-day pass.
+  Widget? _runningNote(PlanService plan) {
+    final ends = plan.planEndsAt ?? plan.passEndsAt;
+    if (ends == null) return null;
+    final name = plan.planEndsAt == null ? 'Your 7-day Pro pass' : 'Your ${plan.isTitan ? 'Titan' : 'Pro'} plan';
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 10),
+      child: Text('$name runs until ${_day(ends)}. It does not renew by itself.',
+          style: AppFonts.sans(size: 13, weight: FontWeight.w600, color: AppColors.ink2)),
+    );
+  }
+
+  /// Whether [p] cannot be bought right now: Pro while Titan is running (Titan
+  /// includes it), or the running plan itself when the server can't extend it.
+  bool _blocked(PlanOption p, PlanService plan) {
+    if (!p.isSubscription) return false;
+    if (plan.isTitan && p.tier != 'titan') return true;
+    return _isCurrent(p, plan) && (p.isWeekPass || plan.planEndsAt == null);
+  }
 
   /// Whether [p] is what the account already has. A running 7-day pass makes the
   /// pass "current" but never the monthly or annual plans, which stay buyable as
@@ -570,13 +601,16 @@ class _SubscribeScreenState extends State<SubscribeScreen> {
   bool _isCurrent(PlanOption p, PlanService plan) {
     if (!p.isSubscription) return false;
     if (p.isWeekPass) return plan.passEndsAt != null;
-    return plan.tier == p.tier && plan.passEndsAt == null;
+    return plan.tier == p.tier && (plan.passEndsAt == null || plan.planEndsAt != null);
   }
 
   /// Selected plan and its price, then the pay button.
   Widget _footer(PlanOption? p, Currency billing, PlanService plan) {
     final busy = p != null && _busySku == p.sku;
-    final current = p != null && _isCurrent(p, plan);
+    // Buying the running plan again adds the new days after the current ones.
+    final extends_ = p != null && _isCurrent(p, plan);
+    // UPI only works in rupees; dollar orders are paid by card.
+    final byCard = billing == Currency.usd;
     return Container(
       padding: const EdgeInsets.fromLTRB(AppSpacing.lg, 12, AppSpacing.lg, 16),
       decoration: BoxDecoration(color: AppColors.pureWhite, border: Border(top: BorderSide(color: AppColors.birch))),
@@ -584,7 +618,11 @@ class _SubscribeScreenState extends State<SubscribeScreen> {
         Row(children: [
           Expanded(
             child: Text(
-              p == null ? 'Pick a plan' : '${p.title} · ${_per(p)}',
+              p == null
+                  ? 'Pick a plan'
+                  : extends_
+                      ? '${p.title} · ${p.billingInterval == 'annual' ? '1 more year' : '30 more days'} after ${_day(plan.planEndsAt!)}'
+                      : '${p.title} · ${_per(p)}',
               style: AppFonts.sans(size: 13, color: AppColors.ink3),
             ),
           ),
@@ -597,21 +635,24 @@ class _SubscribeScreenState extends State<SubscribeScreen> {
           width: double.infinity,
           height: 52,
           child: ElevatedButton.icon(
-            onPressed: p == null || current || _busySku != null ? null : () => _openCheckout(p),
+            onPressed: p == null || _busySku != null ? null : () => _openCheckout(p),
             icon: busy
                 ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
-                : const Icon(Icons.phone_android_rounded),
-            label: Text(current ? 'Current plan' : 'Pay with UPI'),
+                : Icon(byCard ? Icons.credit_card_rounded : Icons.phone_android_rounded),
+            label: Text(byCard ? 'Pay by card' : 'Pay with UPI'),
           ),
         ),
         const SizedBox(height: 8),
-        Text('GPay · PhonePe · Paytm · any UPI app or card · secured by Razorpay',
+        Text(
+            byCard
+                ? 'Charged in US dollars · secured by Razorpay'
+                : 'GPay · PhonePe · Paytm · any UPI app or card · secured by Razorpay',
             textAlign: TextAlign.center, style: AppFonts.sans(size: 11, color: AppColors.ink4)),
       ]),
     );
   }
 
-  Widget _mentorshipFaqSection() {
+  Widget _plansFaqSection() {
     return Container(
       decoration: BoxDecoration(
         color: AppColors.pureWhite,
@@ -634,18 +675,18 @@ class _SubscribeScreenState extends State<SubscribeScreen> {
           style: GoogleFonts.ibmPlexSans(fontSize: 13.5, fontWeight: FontWeight.w700, color: AppColors.ink),
         ),
         subtitle: Text(
-          'Mentorship schedule, cancellations & simulated funds',
+          'Renewals, extending your plan & simulated funds',
           style: GoogleFonts.ibmPlexSans(fontSize: 11, color: AppColors.ink4),
         ),
         children: [
           _faqItem(
-            'When are the live mentorship sessions?',
-            'Twice every week (every Wednesday & Saturday evening). Founders and senior trading mentors host live breakdowns of real market events, option setups, and risk management.',
+            'Does my plan renew by itself?',
+            'No. You pay once and get 30 days. Nothing is charged again unless you buy again.',
           ),
           const SizedBox(height: AppSpacing.sm),
           _faqItem(
-            'Can I cancel my subscription anytime?',
-            'Yes. You can cancel at any time with one tap. Your benefits remain active until the end of your prepaid billing period.',
+            'What if I buy again before my plan ends?',
+            'You lose nothing. The new 30 days start when your current days run out.',
           ),
           const SizedBox(height: AppSpacing.sm),
           _faqItem(
@@ -787,6 +828,8 @@ class _SubscribeScreenState extends State<SubscribeScreen> {
           options['subscription_id'] = session.subscriptionId;
         }
 
+        // Survives Android restarting the app while the UPI app is in front.
+        await PendingCheckout.save(session);
         _razorpay!.open(options);
         return;
       }
@@ -808,6 +851,8 @@ class _SubscribeScreenState extends State<SubscribeScreen> {
       return;
     }
     final uri = Uri.parse(url);
+    // The browser has no listener; the result is picked up on return.
+    await PendingCheckout.save(session, live: false);
     bool launched = false;
     try {
       launched = await launchUrl(uri, mode: LaunchMode.externalApplication);
@@ -826,6 +871,7 @@ class _SubscribeScreenState extends State<SubscribeScreen> {
   Future<void> _handlePaymentSuccess(PaymentSuccessResponse response) async {
     final session = _activeSession;
     final product = _activeProduct;
+    PendingCheckout.complete();
     ChurnTelemetryService.instance.recordPaywallStep('purchase_success', sku: product?.sku);
     if (!mounted) return;
 
@@ -885,6 +931,8 @@ class _SubscribeScreenState extends State<SubscribeScreen> {
   }
 
   void _handlePaymentError(PaymentFailureResponse response) {
+    // UPI payments reported as cancelled have turned out paid, so ask the server.
+    PendingCheckout.failed();
     ChurnTelemetryService.instance.recordPaywallStep('purchase_failed', sku: _activeProduct?.sku, code: response.code);
     ChurnTelemetryService.instance.recordActionError('payment_failed');
     if (!mounted) return;
@@ -898,7 +946,7 @@ class _SubscribeScreenState extends State<SubscribeScreen> {
       return;
     }
     if (response.code == Razorpay.PAYMENT_CANCELLED) {
-      _tell('Payment cancelled. You have not been charged.');
+      _tell('Payment not completed. If money left your account, your purchase will be added automatically.');
       return;
     }
 

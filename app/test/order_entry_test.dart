@@ -8,10 +8,11 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
-import 'package:supabase_flutter/supabase_flutter.dart';
+import 'package:supabase_flutter/supabase_flutter.dart' hide User;
 
 import 'package:mobile/core/theme.dart';
 import 'package:mobile/models/quote.dart';
+import 'package:mobile/models/user.dart';
 import 'package:mobile/screens/main/order_entry_screen.dart';
 import 'package:mobile/services/app_flags_service.dart';
 import 'package:mobile/services/auth_service.dart';
@@ -35,13 +36,29 @@ Quote _reliance() => Quote(
       previousClose: 2915.65, change: 32.65, changePct: 1.12, currency: 'INR', market: 'stock',
     );
 
-Future<void> _pump(WidgetTester tester, {bool isBuy = true, bool exit = false}) async {
+Quote _gold() => Quote(
+      symbol: 'GC=F', yfSymbol: 'GC=F', name: 'Gold (1g)', price: 130,
+      previousClose: 129, change: 1, changePct: 0.8, currency: 'USD', market: 'commodity',
+    );
+
+class _Wallet extends AuthService {
+  _Wallet(this.cash);
+  final double cash;
+  @override
+  User? get user => User(
+        id: 'u', name: 'T', email: 't@example.com', walletBalance: cash, subscriptionActive: false,
+        createdAt: DateTime(2026), totalRealizedPnl: 0, referralCode: '', isAdmin: false,
+      );
+}
+
+Future<void> _pump(WidgetTester tester,
+    {bool isBuy = true, bool exit = false, double? held, Quote? quote, double? cash}) async {
   tester.view.physicalSize = const Size(390, 844);
   tester.view.devicePixelRatio = 1;
   addTearDown(tester.view.reset);
   await tester.pumpWidget(MultiProvider(
     providers: [
-      ChangeNotifierProvider(create: (_) => AuthService()),
+      ChangeNotifierProvider<AuthService>(create: (_) => cash == null ? AuthService() : _Wallet(cash)),
       ChangeNotifierProvider.value(value: ThemeService()),
       ChangeNotifierProvider.value(value: AppFlagsService.instance),
       ChangeNotifierProvider.value(value: CurrencyService.instance),
@@ -49,7 +66,7 @@ Future<void> _pump(WidgetTester tester, {bool isBuy = true, bool exit = false}) 
     ],
     child: MaterialApp(
       theme: AppTheme.darkTheme,
-      home: OrderEntryScreen(quote: _reliance(), isBuy: isBuy, isExitOrder: exit, prefilledQuantity: exit ? 5 : null),
+      home: OrderEntryScreen(quote: quote ?? _reliance(), isBuy: isBuy, isExitOrder: exit, prefilledQuantity: held ?? (exit ? 5 : null)),
     ),
   ));
   await tester.pump(const Duration(milliseconds: 300));
@@ -77,7 +94,16 @@ void main() {
     expect(find.text('Insufficient balance'), findsOneWidget);
   });
 
+  testWidgets('stop-loss stays hidden until the server supports it', (tester) async {
+    await _pump(tester);
+    expect(find.text('Limit'), findsOneWidget);
+    expect(find.text('SL'), findsNothing);
+    expect(find.text('SL-M'), findsNothing);
+  });
+
   testWidgets('order types: Market greys the price, SL adds a trigger field', (tester) async {
+    AppFlagsService.instance.debugSetFlag('stop_loss_enabled', true);
+    addTearDown(() => AppFlagsService.instance.debugSetFlag('stop_loss_enabled', false));
     await _pump(tester);
     for (final t in ['Market', 'Limit', 'SL', 'SL-M']) {
       expect(find.text(t), findsOneWidget, reason: t);
@@ -93,6 +119,7 @@ void main() {
 
     await tester.tap(find.text('SL'));
     await tester.pump();
+    await tester.scrollUntilVisible(find.text('Stoploss trigger'), 50, scrollable: find.byType(Scrollable).first);
     expect(find.text('Stoploss trigger'), findsOneWidget);
 
     await tester.tap(find.text('SL-M'));
@@ -103,7 +130,9 @@ void main() {
 
   testWidgets('+ steps the quantity by one share', (tester) async {
     await _pump(tester);
-    await tester.scrollUntilVisible(find.text('Quantity'), 100, scrollable: find.byType(Scrollable).first);
+    await tester.scrollUntilVisible(find.byIcon(Icons.add_rounded), 100, scrollable: find.byType(Scrollable).first);
+    await tester.ensureVisible(find.byIcon(Icons.add_rounded));
+    await tester.pump();
     final qty = find.byType(TextField).first;
     expect(tester.widget<TextField>(qty).controller!.text, '1');
     await tester.tap(find.byIcon(Icons.add_rounded));
@@ -111,11 +140,51 @@ void main() {
     expect(tester.widget<TextField>(qty).controller!.text, '2');
   });
 
-  testWidgets('Delivery/Intraday and validity chips are present', (tester) async {
+  testWidgets('no validity choice: an order waits until it fills or is cancelled', (tester) async {
     await _pump(tester);
-    for (final t in ['Delivery', 'Intraday', 'Day', 'IOC', 'Minutes']) {
+    for (final t in ['Delivery', 'Intraday']) {
       expect(find.text(t), findsWidgets, reason: t);
     }
+    await tester.scrollUntilVisible(find.textContaining('waits until it fills or you cancel it'), 100,
+        scrollable: find.byType(Scrollable).first);
+    for (final t in ['Day', 'IOC', 'Minutes']) {
+      expect(find.text(t), findsNothing, reason: t);
+    }
+  });
+
+  testWidgets('quick amounts buy part of a share the wallet could not afford whole', (tester) async {
+    await _pump(tester, cash: 1100);
+    expect(find.text('Insufficient balance'), findsOneWidget, reason: 'one share costs 2,948');
+    final scroll = find.byType(Scrollable).first;
+    await tester.scrollUntilVisible(find.text('Max'), 100, scrollable: scroll);
+    for (final (chip, typed) in [('₹500', '500'), ('₹1,000', '1000'), ('Max', '1100')]) {
+      await tester.tap(find.text(chip));
+      await tester.pump();
+      expect(tester.widget<TextField>(find.byType(TextField).first).controller!.text, typed);
+      expect(find.text('Insufficient balance'), findsNothing, reason: chip);
+      expect(find.text('Swipe to buy'), findsOneWidget, reason: chip);
+    }
+    expect(find.textContaining('About 0.37'), findsOneWidget);
+  });
+
+  testWidgets('quick amounts are for buying only', (tester) async {
+    await _pump(tester, isBuy: false);
+    expect(find.text('Max'), findsNothing);
+    expect(find.text('Amount (₹)'), findsNothing);
+  });
+
+  testWidgets('a commodity amount is compared with the wallet in rupees', (tester) async {
+    await _pump(tester, quote: _gold(), cash: 1100);
+    await tester.scrollUntilVisible(find.text('₹500'), 100, scrollable: find.byType(Scrollable).first);
+    await tester.tap(find.text('₹500'));
+    await tester.pump();
+    expect(find.text('Insufficient balance'), findsNothing);
+  });
+
+  testWidgets('exiting part of a share keeps the decimals', (tester) async {
+    await _pump(tester, isBuy: false, exit: true, held: 0.384615);
+    expect(find.text('0.384615'), findsOneWidget);
+    expect(find.text('Swipe to sell'), findsOneWidget);
   });
 
   testWidgets('an exit keeps its side: the toggle does nothing', (tester) async {

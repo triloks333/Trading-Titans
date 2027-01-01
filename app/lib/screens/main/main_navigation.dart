@@ -20,7 +20,9 @@ import '../../services/action_reaction_engine.dart';
 import '../../services/tour_service.dart';
 import '../../services/nav_tab_service.dart';
 import '../../widgets/reward_celebration_dialog.dart';
+import '../../core/whats_new.dart';
 import '../../widgets/update_dialogs.dart';
+import '../../widgets/whats_new_dialog.dart';
 import '../../widgets/country_currency_update_dialog.dart';
 import 'dashboard_screen.dart';
 import 'trade_screen.dart';
@@ -44,12 +46,8 @@ class _MainNavigationState extends State<MainNavigation> {
   Timer? _rewardCheckTimer;
   bool _showingReward = false;
 
-  /// Whether the soft-update prompt has already been offered this session.
-  bool _softUpdatePrompted = false;
-
-  /// Held so the listener can be removed in [dispose] (`context` is unsafe to
-  /// look up there).
-  AuthService? _auth;
+  /// What's New owns the screen while it is up; rewards wait their turn.
+  bool _showingWhatsNew = false;
 
   @override
   void initState() {
@@ -59,11 +57,6 @@ class _MainNavigationState extends State<MainNavigation> {
     // pending-replay flag and starts the tour.
     TourService.goHomeTick.addListener(_onTourReplay);
     NavTabService.tabRequest.addListener(_onTabRequest);
-    // Catch the soft-update flag turning on *after* launch. The resume
-    // re-evaluation in AppLifecycleGate arms it long after initState, and
-    // without this the dialog never appeared until the app was fully restarted.
-    _auth = context.read<AuthService>();
-    _auth?.addListener(_checkSoftUpdate);
     // Check for unclaimed rewards every 10 seconds
     _rewardCheckTimer = Timer.periodic(AppConstants.rewardCheckPoll, (_) {
       _checkRewards();
@@ -71,18 +64,19 @@ class _MainNavigationState extends State<MainNavigation> {
     });
     ChurnTelemetryService.instance.recordHomeScreen(_tabScreens[_currentIndex]);
     // Initial check after a brief load delay
-    Future.delayed(const Duration(seconds: 2), () {
+    Future.delayed(const Duration(seconds: 2), () async {
       if (!mounted) return;
       _intelStartup();
+      await _maybeShowWhatsNew();
+      if (!mounted) return;
       _checkRewards();
-      _checkSoftUpdate();
       CountryCurrencyUpdateDialog.checkAndShow(context);
       _maybeAskForRating();
       SupabaseService().evaluatePriceAlerts();
     });
     // The 7-day Pro pass offer, after the launch prompts have had their turn.
     Future.delayed(const Duration(seconds: 5), () {
-      if (!mounted || _showingReward || context.read<AuthService>().needsSoftUpdate) return;
+      if (!mounted || _showingReward) return;
       if (ModalRoute.of(context)?.isCurrent != true) return;
       ProPassOffer.maybeShow(context);
     });
@@ -155,43 +149,23 @@ class _MainNavigationState extends State<MainNavigation> {
     _setTab(i);
   }
 
-  /// Offers the soft update, at most once per app session.
-  ///
-  /// Called both from the post-launch one-shot and from the [AuthService]
-  /// listener, so a prompt armed mid-session (the resume re-evaluation in
-  /// `AppLifecycleGate`) is shown without needing a full restart.
-  ///
-  /// The once-per-session guard also stops a barrier tap — which closes the
-  /// dialog without recording a snooze — from immediately re-opening it.
-  void _checkSoftUpdate() {
-    if (!mounted || _softUpdatePrompted) return;
-    final auth = context.read<AuthService>();
-    if (!auth.needsSoftUpdate) return;
-    _softUpdatePrompted = true;
-    showDialog(
-      context: context,
-      barrierDismissible: false,
-      builder: (dialogCtx) => SoftUpdateDialog(
-        updateUrl: auth.updateUrl,
-        releaseNotes: auth.latestVersionNotes,
-        latestVersion: auth.latestVersion,
-        currentVersion: auth.installedVersion,
-        onDismiss: () {
-          auth.dismissSoftUpdate();
-        },
-      ),
-    );
+  /// First open after an update: what changed, once.
+  Future<void> _maybeShowWhatsNew() async {
+    final content = await takeWhatsNew();
+    if (content == null || !mounted) return;
+    _showingWhatsNew = true;
+    await showWhatsNew(context, content);
+    _showingWhatsNew = false;
   }
 
   /// Asks for a Play Store rating once the user is on their second day back.
   ///
-  /// Yields to the update prompt and the reward celebration, which own the
-  /// screen when they fire. Staying silent costs nothing: no snooze is written,
-  /// so the ask simply returns on a later launch.
+  /// Yields to the reward celebration, which owns the screen when it fires.
+  /// Staying silent costs nothing: no snooze is written, so the ask simply
+  /// returns on a later launch.
   Future<void> _maybeAskForRating() async {
     if (!mounted) return;
-    // Read before the awaits below, while the context is known-good.
-    if (context.read<AuthService>().needsSoftUpdate || _showingReward) return;
+    if (_showingReward) return;
 
     final stats = await SupabaseService().getGamificationStats();
     if (!await RatePrompt.shouldShowNow(stats['login_streak'] ?? 0)) return;
@@ -212,13 +186,12 @@ class _MainNavigationState extends State<MainNavigation> {
   void dispose() {
     TourService.goHomeTick.removeListener(_onTourReplay);
     NavTabService.tabRequest.removeListener(_onTabRequest);
-    _auth?.removeListener(_checkSoftUpdate);
     _rewardCheckTimer?.cancel();
     super.dispose();
   }
 
   Future<void> _checkRewards() async {
-    if (_showingReward || !mounted) return;
+    if (_showingReward || _showingWhatsNew || !mounted) return;
     try {
       final rewards = await SupabaseService().checkUnclaimedRewards();
       if (rewards.isNotEmpty && mounted) {

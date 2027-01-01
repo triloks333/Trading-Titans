@@ -30,9 +30,8 @@ void main() {
         'latest_version_notes': ?notes,
       };
 
-  const now = 1000000000000;
-  EvaluationResult run(Map<String, String> c, String local, {int? dismissed}) =>
-      evaluateConfig(c, Version.parse(local), now, dismissed);
+  EvaluationResult run(Map<String, String> c, String local) =>
+      evaluateConfig(c, Version.parse(local));
 
   group('soft update window', () {
     test('offers the update when a newer version is published', () {
@@ -63,23 +62,6 @@ void main() {
       // Both gates need somewhere to send the user, so a blank url is fail-open.
       expect(run(cfg(updateUrl: ''), '1.1.2').needsSoftUpdate, isFalse);
       expect(run(cfg(updateUrl: null), '1.1.2').needsSoftUpdate, isFalse);
-    });
-  });
-
-  group('soft update snooze', () {
-    test('an active snooze suppresses the prompt', () {
-      final r = run(cfg(), '1.1.2', dismissed: now - const Duration(hours: 23).inMilliseconds);
-      expect(r.needsSoftUpdate, isFalse);
-    });
-
-    test('the prompt returns once 24h has passed', () {
-      final r = run(cfg(), '1.1.2', dismissed: now - const Duration(hours: 25).inMilliseconds);
-      expect(r.needsSoftUpdate, isTrue);
-    });
-
-    test('a snooze never suppresses a hard update', () {
-      final r = run(cfg(min: '1.2.0'), '1.1.2', dismissed: now);
-      expect(r.needsHardUpdate, isTrue);
     });
   });
 

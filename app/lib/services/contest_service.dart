@@ -180,6 +180,11 @@ String contestStandingText(Map<String, dynamic>? entry, {int minTrades = 3}) {
   return 'Rank $rank of $ranked';
 }
 
+/// What the winner's prize is worth, or null in a week without one. [now] is the
+/// leader's profit so far and null until someone is ranked.
+({num? now})? cupPrize(Map<String, dynamic>? contest) =>
+    contest?['winner_prize'] == true ? (now: contest?['prize_now'] as num?) : null;
+
 /// Badge id to its label, icon name kept with the screen.
 String badgeLabel(String? badge) => switch (badge) {
       'champion' => 'Champion',

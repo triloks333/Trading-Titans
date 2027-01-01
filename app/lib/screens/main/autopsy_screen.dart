@@ -4,13 +4,18 @@ import 'package:intl/intl.dart' show DateFormat;
 import 'package:url_launcher/url_launcher.dart';
 
 import '../../core/money.dart';
+import '../../core/open_trades.dart';
 import '../../core/theme.dart';
 import '../../models/order.dart';
+import '../../services/nav_tab_service.dart';
+import '../../services/open_trades_service.dart';
 import '../../services/supabase_service.dart';
 import '../../services/churn_telemetry_service.dart';
 import '../../services/theme_service.dart';
 import '../../widgets/auth_kit.dart';
+import '../../widgets/empty_state.dart';
 import '../../widgets/error_state.dart';
+import '../../widgets/open_trade_card.dart';
 import '../../widgets/upgrade_sheet.dart';
 import 'stock_detail_screen.dart';
 
@@ -33,26 +38,49 @@ double? autopsyEntryPrice(Order close) {
   return close.side == 'sell' ? close.price - perUnit : close.price + perUnit;
 }
 
-class AutopsyScreen extends StatefulWidget {
-  const AutopsyScreen({super.key, this.data, this.orders});
+/// Closed-trade lessons, orders, and open trades (null when those failed to load).
+typedef _AutopsyData = ({Map<String, dynamic> lessons, List<Order> orders, List<OpenTrade>? open});
 
-  /// trade-autopsy output and orders to use instead of fetching (tests).
+class AutopsyScreen extends StatefulWidget {
+  const AutopsyScreen({super.key, this.data, this.orders, this.open, this.showClosed = false});
+
+  /// trade-autopsy output, orders and open trades to use instead of fetching (tests).
   final Map<String, dynamic>? data;
   final List<Order>? orders;
+  final List<OpenTrade>? open;
+
+  /// Start on closed trades, for links about one that just closed. Otherwise the
+  /// screen starts on open trades when there are any.
+  final bool showClosed;
 
   @override
   State<AutopsyScreen> createState() => _AutopsyScreenState();
 }
 
 class _AutopsyScreenState extends State<AutopsyScreen> {
-  late Future<List<Object>> _load = _fetch();
+  late Future<_AutopsyData> _load = _fetch();
   int _picked = 0;
+  bool? _closedTab;
   final Map<String, List<double>> _paths = {};
 
-  Future<List<Object>> _fetch() async => Future.wait<Object>([
-        widget.data != null ? Future.value(widget.data!) : SupabaseService().getAutopsy(),
-        widget.orders != null ? Future.value(widget.orders!) : SupabaseService().getOrders(limit: 200),
-      ]);
+  Future<_AutopsyData> _fetch() async {
+    final lessons = widget.data != null ? Future.value(widget.data!) : SupabaseService().getAutopsy();
+    final orders = widget.orders != null ? Future.value(widget.orders!) : SupabaseService().getOrders(limit: 200);
+    // Closed lessons must still show when open trades can't be priced.
+    Future<List<OpenTrade>?> open() async {
+      if (widget.open != null) return widget.open;
+      if (widget.data != null) return const [];
+      try {
+        return await OpenTradesService.load(withDay: true, orders: await orders);
+      } catch (e) {
+        debugPrint('Autopsy open trades: $e');
+        return null;
+      }
+    }
+
+    final (l, o, t) = await (lessons, orders, open()).wait;
+    return (lessons: l, orders: o, open: t);
+  }
 
   /// The closing order behind an insight, matched on symbol and realised P&L.
   Order? _match(List<Order> orders, Map<String, dynamic> i) {
@@ -91,40 +119,37 @@ class _AutopsyScreenState extends State<AutopsyScreen> {
             ]),
           ),
           Expanded(
-            child: FutureBuilder<List<Object>>(
+            child: FutureBuilder<_AutopsyData>(
               future: _load,
               builder: (context, snap) {
                 if (snap.connectionState != ConnectionState.done) return const Center(child: CircularProgressIndicator());
                 if (snap.hasError) {
                   return ErrorState(
                     message: "We couldn't load your autopsy. Check your connection and try again.",
-                    onRetry: () => setState(() {
-      _load = _fetch();
-    }),
+                    onRetry: _reload,
                   );
                 }
-                final data = snap.data![0] as Map<String, dynamic>;
-                final orders = snap.data![1] as List<Order>;
+                final data = snap.data!.lessons;
+                final open = snap.data!.open;
                 final insights = [for (final i in (data['insights'] as List? ?? const [])) Map<String, dynamic>.from(i as Map)];
-                if (insights.isEmpty) {
-                  return Center(
-                    child: Padding(
-                      padding: const EdgeInsets.all(AppSpacing.xl),
-                      child: Column(mainAxisSize: MainAxisSize.min, children: [
-                        Icon(Icons.manage_search_rounded, size: 48, color: AppColors.ink4),
-                        const SizedBox(height: AppSpacing.md),
-                        Text('No trades to review yet', style: AppText.bodyBold),
-                        const SizedBox(height: 4),
-                        Text(data['summary'] as String? ?? 'Close a trade and its autopsy shows up here.',
-                            textAlign: TextAlign.center, style: AppText.bodySmall),
-                      ]),
-                    ),
+                final summary = data['summary'] as String?;
+                final failed = summary != null && summary.startsWith('Failed');
+                if (insights.isEmpty && !failed && open != null && open.isEmpty) {
+                  return EmptyState(
+                    icon: Icons.manage_search_rounded,
+                    title: 'No trades to review yet',
+                    message: 'Buy a share or coin and it gets a grade from S to F here, based on its last 24 hours. Close it and you get the full lesson.',
+                    actionLabel: 'Find a trade',
+                    onAction: () {
+                      Navigator.of(context).popUntil((r) => r.isFirst);
+                      NavTabService.goToTab(NavTabService.trade);
+                    },
                   );
                 }
-                final pick = _picked.clamp(0, insights.length - 1);
+                final closed = _closedTab ?? (widget.showClosed || ((insights.isNotEmpty || failed) && (open == null || open.isEmpty)));
                 return Column(children: [
-                  _tradeChips(insights, pick),
-                  Expanded(child: _detail(insights[pick], _match(orders, insights[pick]))),
+                  _tabs(closed, open: open?.length, closedCount: insights.length),
+                  Expanded(child: closed ? _closedTrades(insights, snap.data!.orders, summary) : _openTrades(open)),
                 ]);
               },
             ),
@@ -132,6 +157,98 @@ class _AutopsyScreenState extends State<AutopsyScreen> {
         ]),
       ),
     );
+  }
+
+  void _reload() => setState(() {
+        _load = _fetch();
+      });
+
+  Widget _tabs(bool closed, {required int? open, required int closedCount}) => Padding(
+        padding: const EdgeInsets.fromLTRB(AppSpacing.lg, 0, AppSpacing.lg, 12),
+        child: Row(children: [
+          for (final (label, count, isClosed) in [('Open trades', open, false), ('Closed trades', closedCount, true)]) ...[
+            if (isClosed) const SizedBox(width: 6),
+            Expanded(
+              child: Semantics(
+                button: true,
+                selected: closed == isClosed,
+                child: Material(
+                  color: closed == isClosed ? AppColors.goldPale : Colors.transparent,
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(AppRadius.sm),
+                    side: BorderSide(color: closed == isClosed ? AppColors.goldMid : AppColors.birch),
+                  ),
+                  child: InkWell(
+                    borderRadius: BorderRadius.circular(AppRadius.sm),
+                    onTap: () {
+                      ChurnTelemetryService.instance.recordButtonTap(isClosed ? 'autopsy_tab_closed' : 'autopsy_tab_open');
+                      setState(() => _closedTab = isClosed);
+                    },
+                    child: Container(
+                      constraints: const BoxConstraints(minHeight: 40),
+                      alignment: Alignment.center,
+                      child: Text(count == null || count == 0 ? label : '$label · $count',
+                          style: AppFonts.sans(
+                              size: 13, weight: FontWeight.w600, color: closed == isClosed ? AppColors.goldMid : AppColors.ink3)),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ],
+        ]),
+      );
+
+  Widget _openTrades(List<OpenTrade>? open) {
+    if (open == null) {
+      return ErrorState(message: "We couldn't load your open trades. Check your connection and try again.", onRetry: _reload);
+    }
+    if (open.isEmpty) {
+      return const EmptyState(
+        icon: Icons.hourglass_empty_rounded,
+        title: 'No open trades',
+        message: 'Trades you still hold are graded here from S to F, based on their last 24 hours.',
+      );
+    }
+    return RefreshIndicator(
+      onRefresh: () async {
+        _reload();
+        await _load;
+      },
+      child: ListView(
+        physics: const AlwaysScrollableScrollPhysics(),
+        padding: const EdgeInsets.fromLTRB(AppSpacing.lg, 0, AppSpacing.lg, AppSpacing.lg),
+        children: [
+          Text('Ranked by the last 24 hours, not by profit since you opened them. Tap a trade for details.', style: AppText.bodySmall),
+          const SizedBox(height: 10),
+          for (final t in rankOpenTrades(open)) OpenTradeCard(trade: t),
+          const SizedBox(height: 6),
+          GradeScale(fo: open.any((t) => t.isFo)),
+        ],
+      ),
+    );
+  }
+
+  Widget _closedTrades(List<Map<String, dynamic>> insights, List<Order> orders, String? summary) {
+    if (insights.isEmpty) {
+      return Center(
+        child: Padding(
+          padding: const EdgeInsets.all(AppSpacing.xl),
+          child: Column(mainAxisSize: MainAxisSize.min, children: [
+            Icon(Icons.manage_search_rounded, size: 48, color: AppColors.ink4),
+            const SizedBox(height: AppSpacing.md),
+            Text('No closed trades yet', style: AppText.bodyBold),
+            const SizedBox(height: 4),
+            Text(summary ?? 'Close a trade and its autopsy shows up here.', textAlign: TextAlign.center, style: AppText.bodySmall),
+          ]),
+        ),
+      );
+    }
+    final pick = _picked.clamp(0, insights.length - 1);
+    return Column(children: [
+      _tradeChips(insights, pick),
+      Expanded(child: _detail(insights[pick], _match(orders, insights[pick]))),
+    ]);
   }
 
   Widget _tradeChips(List<Map<String, dynamic>> insights, int pick) => SingleChildScrollView(

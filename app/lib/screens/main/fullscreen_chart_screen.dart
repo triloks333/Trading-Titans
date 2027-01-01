@@ -19,12 +19,16 @@ class FullscreenChartScreen extends StatefulWidget {
   final String name;
   final Quote? quote;
 
+  /// The Sell / Buy bar places main-wallet orders, so the Titans Cup hides it.
+  final bool showOrderButtons;
+
   const FullscreenChartScreen({
     super.key,
     required this.symbol,
     required this.market,
     required this.name,
     this.quote,
+    this.showOrderButtons = true,
   });
 
   @override
@@ -114,15 +118,16 @@ class _FullscreenChartScreenState extends State<FullscreenChartScreen> {
                 livePrice: q?.price,
               ),
             ),
-            Container(
-              padding: const EdgeInsets.fromLTRB(12, 10, 12, 14),
-              decoration: BoxDecoration(border: Border(top: BorderSide(color: AppColors.birch))),
-              child: Row(children: [
-                Expanded(child: _side(false)),
-                const SizedBox(width: 10),
-                Expanded(child: _side(true)),
-              ]),
-            ),
+            if (widget.showOrderButtons)
+              Container(
+                padding: const EdgeInsets.fromLTRB(12, 10, 12, 14),
+                decoration: BoxDecoration(border: Border(top: BorderSide(color: AppColors.birch))),
+                child: Row(children: [
+                  Expanded(child: _side(false)),
+                  const SizedBox(width: 10),
+                  Expanded(child: _side(true)),
+                ]),
+              ),
           ]),
         ),
       ),

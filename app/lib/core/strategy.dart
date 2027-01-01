@@ -68,6 +68,7 @@ class StrategyMath {
     double daysLeft,
     int lotSize, {
     String? symbol,
+    DateTime? expiry,
   }) {
     if (daysLeft <= 0) return payoffAtExpiry(legs, spot, lotSize);
     var total = 0.0;
@@ -78,6 +79,7 @@ class StrategyMath {
         strike: l.strike,
         daysToExpiry: daysLeft,
         symbol: symbol,
+        expiry: expiry,
       );
       total += l.sign * (value - l.premium) * l.lots * lotSize;
     }
@@ -102,6 +104,7 @@ class StrategyMath {
     double daysLeft,
     int lotSize, {
     String? symbol,
+    DateTime? expiry,
   }) {
     var g = Greeks.zero;
     for (final l in legs) {
@@ -111,6 +114,7 @@ class StrategyMath {
         strike: l.strike,
         daysToExpiry: daysLeft,
         symbol: symbol,
+        expiry: expiry,
       );
       g = g + one.scale(l.sign * l.lots * lotSize.toDouble());
     }

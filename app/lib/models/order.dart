@@ -46,6 +46,19 @@ class Order {
   /// single source of truth for "what did the user ask for".
   final double? limitPrice;
 
+  /// Stop price, in the instrument's own currency. Null unless SL or SL-M.
+  final double? triggerPrice;
+
+  /// When the stop price was reached. Null while the stop is still asleep.
+  final DateTime? triggeredAt;
+
+  /// Rupees to spend, for an order placed by amount. [quantity] is an estimate
+  /// until it fills.
+  final double? orderAmount;
+
+  /// Why a due order hasn't filled, or why the server cancelled it.
+  final String? waitingReason;
+
   Order({
     required this.id,
     required this.symbol,
@@ -73,6 +86,10 @@ class Order {
     this.nativeCurrency,
     this.fxRate,
     this.limitPrice,
+    this.triggerPrice,
+    this.triggeredAt,
+    this.orderAmount,
+    this.waitingReason,
   });
 
   factory Order.fromJson(Map<String, dynamic> json) {
@@ -107,6 +124,10 @@ class Order {
       nativeCurrency: json['native_currency'] as String?,
       fxRate: (json['fx_rate'] as num?)?.toDouble(),
       limitPrice: (json['limit_price'] as num?)?.toDouble(),
+      triggerPrice: (json['trigger_price'] as num?)?.toDouble(),
+      triggeredAt: DateTime.tryParse(json['triggered_at'] as String? ?? ''),
+      orderAmount: (json['order_amount'] as num?)?.toDouble(),
+      waitingReason: json['waiting_reason'] as String?,
     );
   }
 
@@ -114,6 +135,22 @@ class Order {
   bool get isPending => status == 'pending';
   bool get isExecuted => status == 'executed';
   bool get isCancelled => status == 'cancelled';
+
+  /// A stop that is still watching for its trigger price.
+  bool get isStopAsleep => isPending && triggerPrice != null && triggeredAt == null;
+
+  /// MARKET, LIMIT, SL or SL-M.
+  String get typeLabel => triggerPrice != null
+      ? (orderType == 'limit' ? 'SL' : 'SL-M')
+      : (orderType ?? 'market').toUpperCase();
+
+  /// Plain words for [waitingReason], or null when there is nothing to explain.
+  String? get reasonText => switch (waitingReason) {
+        'insufficient_funds' when isPending => 'Waiting for enough cash in your wallet',
+        'nothing_to_exit' when isCancelled => 'Cancelled because you no longer held it',
+        'contract_expired' when isCancelled => 'Cancelled because the contract expired',
+        _ => null,
+      };
 
   /// True when this order's own prices are in a currency other than INR.
   bool get isNativeCurrency => nativeCurrency != null && nativeCurrency != 'INR';

@@ -41,20 +41,28 @@ const HISTORY_ALIAS: Record<string, string> = {
   BSESN: '^BSESN',
 }
 
+/**
+ * The app's option names, `WIPRO-2026-12-29-205-CE` and `WIPRO26DEC205CE`, as
+ * underlying and the rest. The underlying is not cut at the first hyphen or digit:
+ * `BAJAJ-AUTO` and `360ONE` are real tickers.
+ */
+const OPTION =
+  /^(?:NSE:|BSE:)?(.+?)(-\d{4}-\d{1,2}-\d{1,2}-\d+(?:\.\d+)?-(?:CE|PE)|\d{2}(?:JAN|FEB|MAR|APR|MAY|JUN|JUL|AUG|SEP|OCT|NOV|DEC)\d+(?:\.\d+)?(?:CE|PE))$/
+
+/** Whether [symbol] is an option, which has a price of its own and no cache row. */
+export function isOption(symbol: string, market: Market): boolean {
+  return market === 'stock' && OPTION.test(symbol.toUpperCase().trim())
+}
+
 /** The symbol to ask the history feed for. */
 export function historySymbol(symbol: string, market: Market): string {
   if (market !== 'stock') return symbol
   const s = symbol.toUpperCase().trim()
 
-  // An option has no history feed of its own — Yahoo does not list
-  // `NIFTY-2026-09-30-25000-CE`, it answers 404 — so chart the underlying. That
-  // is also what `cacheKeyFor` prices the bar from, so the drawn instrument and
-  // the live tick stay the same instrument.
-  //
-  // Matched on the `-CE`/`-PE` suffix rather than by splitting on the first
-  // hyphen, because `BAJAJ-AUTO` and `NAM-INDIA` are equities whose real Yahoo
-  // listing contains one.
-  if (/-(CE|PE)$/.test(s)) return historySymbol(s.split('-')[0]!, market)
+  // An option charts its own premium: `market-history` prices the contract off the
+  // underlying's candles. Only an index's name needs translating, inside the contract.
+  const option = OPTION.exec(s)
+  if (option) return `${HISTORY_ALIAS[option[1]!] ?? option[1]!}${option[2]!}`
 
   // Already caret form, or a plain equity: both are correct as they stand.
   if (s.startsWith('^')) return s
@@ -69,6 +77,9 @@ export function historySymbol(symbol: string, market: Market): string {
  * aliases collapse to canonical names. Getting this wrong is a silent cache miss
  * and a live fetch on every poll rather than an error, so it is worth keeping in
  * step.
+ *
+ * An option's row is its underlying's price, never its own, so callers after a price
+ * must check `isOption` first.
  *
  * ponytail: a third copy of this rule, after the Dart and the edge function. The
  * ceiling is drift when a new alias appears; the upgrade path is an RPC returning

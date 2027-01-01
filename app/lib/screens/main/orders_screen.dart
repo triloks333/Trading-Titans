@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:intl/intl.dart';
 import '../../core/theme.dart';
+import '../../core/currency.dart';
 import '../../core/money.dart';
 import '../../core/market_hours.dart';
 import '../../models/order.dart';
@@ -334,6 +335,18 @@ class _OrdersScreenState extends State<OrdersScreen> {
     return t.year == now.year && t.month == now.month && t.day == now.day ? DateFormat('HH:mm').format(t) : DateFormat('d MMM, HH:mm').format(t);
   }
 
+  /// "LIMIT · 5 @ ₹100.00", "SL-M · 5 · trigger ₹95.00", "MARKET · ₹500 (about 0.38)".
+  String _orderLine(Order o) {
+    final qty = Money.quantity(o.quantity, market: o.market);
+    final size = o.isPending && o.orderAmount != null ? '${Money.wallet(o.orderAmount!)} (about $qty)' : qty;
+    if (o.isStopAsleep) {
+      final limit = o.displayLimitPrice;
+      return '${o.typeLabel} · $size · trigger ${Money.instrument(o.triggerPrice!, market: o.market)}'
+          '${limit == null ? '' : ' · limit ${Money.instrument(limit, market: o.market)}'}';
+    }
+    return '${o.typeLabel} · $size @ ${Money.instrument(o.displayPrice, market: o.market)}';
+  }
+
   Widget _orderRow(Order order) {
     final buy = order.isBuy;
     final status = order.status.toUpperCase() == 'EXECUTED' ? 'FILLED' : order.status.toUpperCase();
@@ -342,7 +355,6 @@ class _OrdersScreenState extends State<OrdersScreen> {
       1 => (AppColors.ink3, AppColors.cream),
       _ => (AppColors.bear, AppColors.bearLight),
     };
-    final type = (order.orderType ?? 'market').toUpperCase();
     return InkWell(
       onTap: () => _showOrderDetails(context, order),
       child: Container(
@@ -359,7 +371,7 @@ class _OrdersScreenState extends State<OrdersScreen> {
           Row(children: [
             Expanded(
               child: Text(
-                '$type · ${Money.quantity(order.quantity, market: order.market)} @ ${Money.instrument(order.displayPrice, market: order.market)}',
+                _orderLine(order),
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
                 style: AppFonts.mono(size: 12, color: AppColors.ink3),
@@ -372,6 +384,10 @@ class _OrdersScreenState extends State<OrdersScreen> {
             Expanded(child: _buildLtpWidget(order)),
             Text('Total ${Money.instrument(order.displayTotal, market: order.market)}', style: AppFonts.mono(size: 12, color: AppColors.ink4)),
           ]),
+          if (order.reasonText != null) ...[
+            const SizedBox(height: 4),
+            Text(order.reasonText!, style: AppFonts.sans(size: 12, color: AppColors.titanGold)),
+          ],
           if (order.isPending) ...[
             const SizedBox(height: 10),
             Row(children: [
@@ -577,7 +593,11 @@ class _OrdersScreenState extends State<OrdersScreen> {
                     Divider(color: AppColors.birch, height: 1),
               const SizedBox(height: 24),
               _buildDetailGrid([
-                _buildGridItem('Quantity', order.quantity.toStringAsFixed(MarketHours.isFractional(order.market) ? 4 : 0)),
+                _buildGridItem('Quantity', Money.quantity(order.quantity, market: order.market)),
+                if (order.triggerPrice != null)
+                  _buildGridItem('Trigger Price', Money.instrument(order.triggerPrice!, market: order.market)),
+                if (order.orderAmount != null) _buildGridItem('Amount', Money.wallet(order.orderAmount!)),
+                if (order.reasonText != null) _buildGridItem('Status', order.reasonText!),
                 // A resting order's number is a trigger, not a traded price.
                 // Labelling both "Price" is what let an unfilled limit order
                 // read as a missed fill when the LTP sat the wrong side of it.
@@ -591,7 +611,7 @@ class _OrdersScreenState extends State<OrdersScreen> {
                 _buildLtpGridItem(order),
                 _buildGridItem('Total Value', Money.instrument(order.displayTotal, market: order.market)),
                 _buildGridItem('Instrument', (order.instrumentType ?? 'EQUITY').toUpperCase()),
-                _buildGridItem('Order Type', (order.orderType ?? 'market').toUpperCase()),
+                _buildGridItem('Order Type', order.typeLabel),
                 // Net, not gross. This tile used to show the raw `realized_pnl`
                 // column while the portfolio's closed-position card showed the
                 // same trade net of charges, so the two screens disagreed on the
@@ -911,7 +931,12 @@ class _OrdersScreenState extends State<OrdersScreen> {
   }
 
   void _showModifyOrderSheet(BuildContext context, Order order) {
-    final qtyController = TextEditingController(text: order.quantity.toStringAsFixed(MarketHours.isFractional(order.market) ? 4 : 0));
+    final byAmount = order.orderAmount != null;
+    final isLimit = (order.orderType ?? 'limit') == 'limit';
+    final qtyController = TextEditingController(
+        text: byAmount ? Money.bare(order.orderAmount!, from: Currency.inr) : Money.quantity(order.quantity, market: order.market));
+    final triggerController = TextEditingController(
+        text: order.triggerPrice == null ? '' : Money.bare(order.triggerPrice!, from: Money.sourceFor(order.market)));
     final priceController = TextEditingController(
         text: Money.bare(order.displayPrice, from: Money.sourceFor(order.market)));
     bool isSubmitting = false;
@@ -952,7 +977,7 @@ class _OrdersScreenState extends State<OrdersScreen> {
                               style: GoogleFonts.ibmPlexSans(fontSize: 18, fontWeight: FontWeight.bold, color: AppColors.ink),
                             ),
                             Text(
-                              '${order.side.toUpperCase()} • ${(order.orderType ?? "limit").toUpperCase()}',
+                              '${order.side.toUpperCase()} • ${order.typeLabel}',
                               style: GoogleFonts.ibmPlexSans(color: AppColors.ink4, fontSize: 12),
                             ),
                           ],
@@ -971,12 +996,27 @@ class _OrdersScreenState extends State<OrdersScreen> {
                             controller: qtyController,
                             keyboardType: const TextInputType.numberWithOptions(decimal: true),
                             decoration: InputDecoration(
-                              labelText: 'Quantity',
+                              labelText: byAmount ? 'Amount (${Money.symbol})' : 'Quantity',
                               labelStyle: GoogleFonts.ibmPlexSans(color: AppColors.ink3),
                               border: OutlineInputBorder(borderRadius: BorderRadius.circular(8)),
                             ),
                           ),
                         ),
+                        if (order.triggerPrice != null) ...[
+                          const SizedBox(width: 16),
+                          Expanded(
+                            child: TextField(
+                              controller: triggerController,
+                              keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                              decoration: InputDecoration(
+                                labelText: 'Trigger',
+                                labelStyle: GoogleFonts.ibmPlexSans(color: AppColors.ink3),
+                                border: OutlineInputBorder(borderRadius: BorderRadius.circular(8)),
+                              ),
+                            ),
+                          ),
+                        ],
+                        if (isLimit) ...[
                         const SizedBox(width: 16),
                         Expanded(
                           child: TextField(
@@ -989,6 +1029,7 @@ class _OrdersScreenState extends State<OrdersScreen> {
                             ),
                           ),
                         ),
+                        ],
                       ],
                     ),
                     const SizedBox(height: 24),
@@ -1001,7 +1042,8 @@ class _OrdersScreenState extends State<OrdersScreen> {
                             : () async {
                                 final newQty = double.tryParse(qtyController.text);
                                 final newPrice = double.tryParse(priceController.text);
-                                if (newQty == null || newQty <= 0 || newPrice == null || newPrice <= 0) {
+                                final newTrigger = order.triggerPrice == null ? null : double.tryParse(triggerController.text) ?? 0;
+                                if (newQty == null || newQty <= 0 || newPrice == null || newPrice <= 0 || newTrigger == 0) {
                                   ScaffoldMessenger.of(context).showSnackBar(
                                     const SnackBar(content: Text('Please enter valid quantity and price')),
                                   );
@@ -1016,8 +1058,12 @@ class _OrdersScreenState extends State<OrdersScreen> {
                                   await _supabase.modifyOrder(
                                     orderId: order.id,
                                     quantity: newQty,
-                                    price: newPrice,
-                                    isLimit: (order.orderType ?? 'limit') == 'limit',
+                                    // Typed in the display currency; the server matches in the
+                                    // instrument's own.
+                                    price: Money.fromDisplay(newPrice, market: order.market),
+                                    isLimit: isLimit,
+                                    amount: byAmount ? Money.typedToInr(newQty) : null,
+                                    triggerPrice: newTrigger == null ? null : Money.fromDisplay(newTrigger, market: order.market),
                                   );
                                   if (mounted) {
                                     setState(_reload);

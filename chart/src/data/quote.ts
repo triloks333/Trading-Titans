@@ -1,5 +1,5 @@
 import { functionsBase, getJson, restBase } from './client'
-import { cacheKeyFor } from '../core/symbols'
+import { cacheKeyFor, historySymbol, isOption } from '../core/symbols'
 import type { Market, Sample } from '../core/types'
 
 /*
@@ -118,6 +118,8 @@ export async function fetchLiveQuote(
   symbol: string,
   market: Market,
 ): Promise<LiveQuote | null> {
+  // The cache holds an option's underlying, whose price is not the option's.
+  if (isOption(symbol, market)) return fromMarketQuote(historySymbol(symbol, market), market).catch(() => null)
   try {
     const cached = await fromQuotesCache(symbol, market)
     if (cached) return cached

@@ -6,10 +6,11 @@
 // lock. Contest cash is separate from wallet_balance; nothing here touches the
 // main wallet, orders or holdings.
 //
-// Body: { symbol: string, market: "stock" | "crypto", side: "buy" | "sell", quantity: number }
+// Body: { symbol: string, market: "stock" | "us_stock" | "crypto", side: "buy" | "sell", quantity: number }
 import { serve } from "https://deno.land/std@0.177.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.39.7";
-import { contestSymbolKey } from "./symbol.ts";
+import { fetchUsdInrRate, US_MARKET } from "../_shared/us_market.ts";
+import { CONTEST_MARKETS, contestSymbolKey } from "./symbol.ts";
 
 const SUPABASE_URL = Deno.env.get("SUPABASE_URL")!;
 const SERVICE_ROLE = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
@@ -55,7 +56,7 @@ serve(async (req) => {
     const symbol = contestSymbolKey(typeof body.symbol === "string" ? body.symbol : "", market);
 
     if (!symbol) return json({ error: "symbol required" }, 400);
-    if (market !== "stock" && market !== "crypto") return json({ error: "Contests trade Indian stocks and crypto only" }, 400);
+    if (!CONTEST_MARKETS.includes(market)) return json({ error: "Contests trade Indian stocks, US stocks and crypto only" }, 400);
     if (side !== "buy" && side !== "sell") return json({ error: "side must be buy or sell" }, 400);
     if (!Number.isFinite(quantity) || quantity <= 0) return json({ error: "quantity must be more than 0" }, 400);
 
@@ -78,6 +79,14 @@ serve(async (req) => {
         }
       }
     } catch (_) { /* the freshness check in the database decides */ }
+
+    // US quotes are dollars and contest cash is rupees. The first US order of the
+    // week fixes the rate for everyone; the database ignores later ones. With no
+    // real rate nothing is set, and the database refuses the order.
+    if (market === US_MARKET) {
+      const rate = await fetchUsdInrRate();
+      if (rate) await admin.rpc("contest_set_usd_inr", { p_rate: rate });
+    }
 
     const { data, error } = await admin.rpc("contest_execute_order", {
       p_user_id: userId, p_symbol: symbol, p_market: market, p_side: side, p_quantity: quantity,

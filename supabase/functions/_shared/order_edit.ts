@@ -24,11 +24,16 @@ export interface EditableOrder {
   price: number;
   is_exit: boolean | null;
   instrument_type: string | null;
+  trigger_price?: number | null;
+  order_amount?: number | null;
 }
 
 export interface EditRequest {
   quantity?: number | null;
   price?: number | null;
+  triggerPrice?: number | null;
+  /// INR to spend, for an order placed by amount.
+  amount?: number | null;
 }
 
 export interface EditResult {
@@ -37,6 +42,8 @@ export interface EditResult {
   /// NULL for a market order: it has no trigger to carry.
   limitPrice: number | null;
   total: number;
+  triggerPrice: number | null;
+  orderAmount: number | null;
 }
 
 export type Decision<T> =
@@ -117,7 +124,29 @@ export function resolveEdit(
     price = p;
   }
 
-  if (requested.quantity == null && requested.price == null) {
+  let triggerPrice = order.trigger_price ?? null;
+  if (requested.triggerPrice != null) {
+    if (triggerPrice == null) return deny(400, "This order has no trigger price to change.");
+    const t = Number(requested.triggerPrice);
+    if (!Number.isFinite(t) || t <= 0) return deny(400, "Trigger price must be greater than zero.");
+    triggerPrice = t;
+  }
+
+  // Typing a share count turns an amount order into a normal one. Older apps send
+  // the quantity back untouched with every edit, which must not do that.
+  let orderAmount = order.order_amount ?? null;
+  if (requested.amount != null) {
+    if (orderAmount == null) return deny(400, "This order was not placed by amount.");
+    const a = Number(requested.amount);
+    if (!Number.isFinite(a) || a <= 0) return deny(400, "Amount must be greater than zero.");
+    // Same estimate, scaled; the engine works out the real count at the fill.
+    quantity = Number(order.quantity) * (a / orderAmount);
+    orderAmount = a;
+  } else if (quantity !== Number(order.quantity)) {
+    orderAmount = null;
+  }
+
+  if (requested.quantity == null && requested.price == null && requested.triggerPrice == null && requested.amount == null) {
     return deny(400, "Nothing to change.");
   }
 
@@ -145,6 +174,8 @@ export function resolveEdit(
       // Recomputed server-side. The web client's old direct PATCH changed
       // quantity without touching `total`, leaving the stored order value stale.
       total: quantity * price,
+      triggerPrice,
+      orderAmount,
     },
   };
 }

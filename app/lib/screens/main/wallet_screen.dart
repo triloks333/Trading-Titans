@@ -96,6 +96,13 @@ WalletTxDisplay walletTxDisplay({
         icon: Icons.lock_open_rounded,
         isCredit: credit,
       );
+    // Written by contest_settle() through the same hint, for the week's winner.
+    case 'cup_prize':
+      return WalletTxDisplay(
+        label: desc ?? 'Titans Cup prize',
+        icon: Icons.emoji_events_rounded,
+        isCredit: credit,
+      );
     default:
       return WalletTxDisplay(
         label: desc ?? (credit ? 'Credit' : 'Debit'),
@@ -338,7 +345,7 @@ class _WalletScreenState extends State<WalletScreen> {
         ),
       );
 
-  /// Plans and mentorship, only while paid plans are switched on.
+  /// Pro and Titan plans, only while paid plans are switched on.
   Widget _vipCard() => Padding(
         padding: const EdgeInsets.fromLTRB(AppSpacing.lg, 8, AppSpacing.lg, 0),
         child: Material(
@@ -354,8 +361,8 @@ class _WalletScreenState extends State<WalletScreen> {
                 const SizedBox(width: 12),
                 Expanded(
                   child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                    Text('VIP mentorship & plans', style: AppText.bodyBold),
-                    Text('Twice-weekly live 1-on-1 sessions & options unlock', style: AppFonts.sans(size: 12, color: AppColors.ink3)),
+                    Text('Pro & Titan plans', style: AppText.bodyBold),
+                    Text('Unlimited F&O trades, full history and more', style: AppFonts.sans(size: 12, color: AppColors.ink3)),
                   ]),
                 ),
                 Icon(Icons.chevron_right_rounded, color: AppColors.ink4),

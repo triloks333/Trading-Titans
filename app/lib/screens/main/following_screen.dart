@@ -5,9 +5,10 @@ import '../../core/theme.dart';
 import '../../services/plan_service.dart';
 import '../../services/supabase_service.dart';
 import '../../widgets/auth_kit.dart';
-import '../../widgets/trader_sheet.dart';
+import '../../widgets/titan_avatar.dart';
 import '../../widgets/upgrade_sheet.dart';
 import 'notifications_screen.dart' show noticeAge;
+import 'user_profile_screen.dart';
 
 /// Follow top traders (Pro): recent trades from the people you follow, who you
 /// follow, and your own "let Pro members follow me" switch.
@@ -213,8 +214,12 @@ class _FollowingScreenState extends State<FollowingScreen> {
     final pnl = (t['pnl_7d'] as num?)?.toDouble() ?? 0;
     return ListTile(
       contentPadding: EdgeInsets.zero,
+      leading: TitanAvatar(
+        userId: t['trader_id'] as String?,
+        name: t['name'] as String?,
+      ),
       onTap: () async {
-        await showTraderSheet(context, t['trader_id'] as String);
+        await openUserProfile(context, t['trader_id'] as String);
         _load();
       },
       title: Text(

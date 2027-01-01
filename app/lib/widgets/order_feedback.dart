@@ -19,7 +19,11 @@ String orderConfirmationText(Order order, {required bool isBuy, required String 
   final sym = symbol.replaceFirst('NSE:', '');
   final qty = orderQtyText(order.quantity);
   if (!order.isExecuted) {
-    return '${isBuy ? 'Buy' : 'Sell'} order for $qty $sym is placed. It fills when the market and your price allow.';
+    final what = order.orderAmount != null ? '${Money.wallet(order.orderAmount!)} of $sym' : '$qty $sym';
+    if (order.isStopAsleep) {
+      return 'Stop-loss set. ${isBuy ? 'Buys' : 'Sells'} $what when the price reaches ${Money.instrument(order.triggerPrice!, market: order.market)}.';
+    }
+    return '${isBuy ? 'Buy' : 'Sell'} order for $what is placed. It waits until it fills or you cancel it.';
   }
   final amount = Money.wallet(order.total.abs());
   final base = '${isBuy ? 'Bought' : 'Sold'} $qty $sym for $amount';
@@ -60,8 +64,12 @@ Future<void> maybeAskForRating(NavigatorState navigator, Order order, {DateTime?
   final rate = await showDialog<bool>(
     context: navigator.context,
     builder: (dialogContext) => AlertDialog(
-      title: Text('Nice profit! Enjoying Trading Titans?', style: AppText.cardTitle),
-      content: Text('A quick rating on the Play Store helps other new traders find us.', style: AppText.body),
+      // AppText colours are for light backgrounds; in dark mode the title was dark ink
+      // on a dark dialog. Take the colours from the dialog's own theme instead.
+      title: Text('Nice profit! Enjoying Trading Titans?',
+          style: AppText.cardTitle.copyWith(color: Theme.of(dialogContext).colorScheme.onSurface)),
+      content: Text('A quick rating on the Play Store helps other new traders find us.',
+          style: AppText.body.copyWith(color: Theme.of(dialogContext).colorScheme.onSurfaceVariant)),
       actions: [
         TextButton(
           key: const Key('rating_ask_later'),

@@ -1,6 +1,10 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 
+/// A festive logo shown in place of the normal one. New Year 2027 from
+/// 1 January 2027; set to '' to bring the normal logo back.
+const String kFestiveLogoAsset = 'assets/logo/logo_newyear.png';
+
 class CrownLogo extends StatelessWidget {
   final double size;
   final bool withRing;
@@ -9,6 +13,14 @@ class CrownLogo extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    if (kFestiveLogoAsset.isNotEmpty) {
+      return Image.asset(
+        kFestiveLogoAsset,
+        width: size,
+        height: size,
+        filterQuality: FilterQuality.medium,
+      );
+    }
     if (withRing) {
       return Container(
         width: size,

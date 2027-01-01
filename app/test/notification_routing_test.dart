@@ -4,22 +4,25 @@
 // sound is decided entirely by a cross-language chain:
 //
 //   notifications.action_type
-//     -> channelFor()      (supabase/functions/push-notification/index.ts)
+//     -> channelFor()      (supabase/functions/_shared/push_channels.ts)
 //     -> FCM data.type + android.notification.channel_id
 //     -> categoryFromType() (here)
 //     -> channel + sound
 //
-// Nothing in the build checks the two ends agree. If they drift, pushes land on
+// Nothing in the build checks the two ends agree, so this does, by reading the
+// server file. If they drift, pushes land on
 // a channel the app never created and quietly lose their custom sound — which is
 // exactly the bug where a pending order played the executed sound.
+
+import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mobile/services/notification_service.dart';
 
 void main() {
   // The `type` values push-notification sends, and the channel_id it pairs with
-  // each one. Copied from channelFor() in that function; if you change one side,
-  // this test is the thing that should fail.
+  // each one for this build's channel set. If you change one side, this test is
+  // the thing that should fail.
   const pushContract = <String, ({NotificationCategory category, String channelId})>{
     'order_executed': (
       category: NotificationCategory.orderExecuted,
@@ -47,7 +50,23 @@ void main() {
     ),
     'chat': (
       category: NotificationCategory.chat,
-      channelId: 'chat_channel_v1',
+      channelId: 'chat_channel_v2',
+    ),
+    'friends_chat': (
+      category: NotificationCategory.friendsChat,
+      channelId: 'friends_chat_channel_v1',
+    ),
+    'league': (
+      category: NotificationCategory.league,
+      channelId: 'league_channel_v1',
+    ),
+    'news': (
+      category: NotificationCategory.news,
+      channelId: 'news_channel_v1',
+    ),
+    'risk_alert': (
+      category: NotificationCategory.riskAlert,
+      channelId: 'risk_alert_channel_v1',
     ),
   };
 
@@ -119,6 +138,64 @@ void main() {
         NotificationService.channelIdFor(NotificationCategory.broadcast),
         'broadcast_channel_v1',
       );
+    });
+  });
+
+  test('the server file pairs the same types and channels', () {
+    final ts = File('../supabase/functions/_shared/push_channels.ts').readAsStringSync();
+    final pairs = {
+      for (final m in RegExp(r'channel: "(\w+)", type: "(\w+)"').allMatches(ts))
+        (m[1]!, m[2]!),
+    };
+    expect(pairs, {
+      for (final e in pushContract.entries) (e.value.channelId, e.key),
+      // Only for builds up to 2.1.2.
+      ('chat_channel_v1', 'chat'),
+    });
+    expect(ts, contains('>= ${NotificationService.channelSet}'));
+    // The ids setSound() makes for people's own sounds.
+    expect(ts, contains(r'${usual.type}_sound_'));
+  });
+
+  group('sounds', () {
+    const raw = 'android/app/src/main/res/raw';
+
+    test('every category has its own sound file in the app', () {
+      final names = NotificationCategory.values.map(NotificationService.soundNameFor).toList();
+      expect(names.toSet().length, names.length);
+      final keep = File('$raw/keep.xml').readAsStringSync();
+      for (final name in names) {
+        final head = File('$raw/$name.ogg').readAsBytesSync().take(4);
+        expect(String.fromCharCodes(head), 'OggS', reason: name);
+        // Without this the release build strips the file as unused.
+        expect(keep, contains(RegExp('@raw/$name\\b')), reason: name);
+      }
+    });
+
+    test('the v1 channels keep the file names they were created with', () {
+      expect({
+        for (final c in [
+          NotificationCategory.orderExecuted,
+          NotificationCategory.orderPending,
+          NotificationCategory.orderFailed,
+          NotificationCategory.priceAlert,
+          NotificationCategory.reward,
+          NotificationCategory.broadcast,
+        ])
+          NotificationService.soundNameFor(c),
+      }, {'order_executed', 'order_pending', 'order_failed', 'price_alert', 'reward', 'broadcast'});
+    });
+
+    test('several alerts at once make one sound, and the order is the one heard', () {
+      final t = DateTime(2026, 12, 22, 10);
+      bool repeat(NotificationCategory c, NotificationCategory last, int ms) =>
+          NotificationService.isBurstRepeat(c, (category: last, at: t), t.add(Duration(milliseconds: ms)));
+
+      expect(NotificationService.isBurstRepeat(NotificationCategory.news, null, t), isFalse);
+      expect(repeat(NotificationCategory.riskAlert, NotificationCategory.orderExecuted, 1500), isTrue);
+      expect(repeat(NotificationCategory.orderExecuted, NotificationCategory.orderExecuted, 500), isTrue);
+      expect(repeat(NotificationCategory.orderExecuted, NotificationCategory.reward, 500), isFalse);
+      expect(repeat(NotificationCategory.chat, NotificationCategory.chat, 4000), isFalse);
     });
   });
 

@@ -68,7 +68,7 @@ class LegalDoc {
 class LegalDocs {
   LegalDocs._();
 
-  static const String lastUpdated = 'September 2, 2026';
+  static const String lastUpdated = 'January 1, 2027';
 
   /// Version string recorded against a user's acceptance.
   ///
@@ -143,15 +143,16 @@ class LegalDocs {
           'Purchases are made on our website and processed by Razorpay. The app '
               'never asks for and never receives your card, UPI or bank '
               'details.',
-          'Plans renew automatically at the end of each billing period, at the '
-              'same price, until you cancel. Monthly plans renew monthly; '
-              'annual plans renew annually.',
-          'You can cancel any time from the link in your Razorpay receipt or by '
-              'emailing support. Cancelling stops future renewals; your access '
-              'continues to the end of the period you have already paid for.',
-          'If a renewal payment fails we may retry it. If it keeps failing, '
-              'paid features stop and the account returns to the free plan. '
-              'Demo cash you have already been given is never taken back.',
+          'Plans are one-time payments for a fixed period, shown before you pay '
+              '(for example 30 days). They do not renew automatically and we '
+              'never charge you again unless you buy again.',
+          'If you buy the same plan again before it ends, the new period starts '
+              'when the current one runs out.',
+          'When a plan ends, paid features stop and the account returns to the '
+              'free plan. Demo cash you have already been given is never taken '
+              'back.',
+          'We may change prices or what a plan includes. A change never applies '
+              'to a period you have already paid for.',
           'If anyone asks you to pay for Trading Titans anywhere other than our '
               'own website checkout, it is not us. Please report it to the '
               'support email below.',
@@ -169,7 +170,7 @@ class LegalDocs {
           'Charged but nothing delivered: refunded in full. If your payment '
               'succeeded and your plan or demo cash never appeared, contact us.',
           'Charged twice for the same thing: the duplicate is refunded in full.',
-          'A renewal you did not intend: contact us within 7 days of the charge '
+          'A purchase you did not intend: contact us within 7 days of the charge '
               'and, if the period is substantially unused, we will refund it.',
           'Change of mind after use, dissatisfaction with simulated results, or '
               'demo cash already spent in the simulator, are not refundable.',
@@ -279,9 +280,14 @@ class LegalDocs {
               'hash of your password. If you sign in with Google, we receive '
               'your email address and basic profile details from Google, not '
               'your Google password.',
-          'Profile and Uploads: a profile photo or a screenshot, only if you '
-              'choose to attach one (for example to a support ticket or feature '
-              'request).',
+          'Profile and Uploads: a profile photo, a short bio, a phone number or '
+              'a screenshot, only if you choose to add one. Your name, photo and '
+              'bio are visible to other members; your email address and phone '
+              'number are not.',
+          'Chats: the messages, photos and voice messages you send in Titans '
+              'Room and to friends, and any report you make about a message. '
+              'Other members can read Titans Room; only the people in a friends '
+              'chat can read it, unless one of them reports a message to us.',
           'Simulated Trading Activity: your virtual orders, holdings, trade '
               'history, simulated profit and loss, watchlists, price alerts, '
               'demo wallet balance, challenge progress and XP.',
@@ -304,7 +310,8 @@ class LegalDocs {
           'No real brokerage or demat account credentials. Trading Titans is '
               'not connected to any broker and cannot place real trades.',
           'No contacts, no precise location, no microphone or camera access '
-              'beyond a photo you deliberately choose to upload.',
+              'beyond a photo you choose to upload or a voice message you choose '
+              'to record.',
           'In-app usage analytics: which screens and buttons you use, your '
               'simulated trades, and app crashes, linked to your account so we can '
               'fix problems and improve the app. No device fingerprinting.',
@@ -376,6 +383,15 @@ class LegalDocs {
               'support; we will remove your user record from our active '
               'databases. Deleting your account removes your simulated '
               'portfolio and history, which cannot be recovered afterwards.',
+          'Our servers hold about the last 30 days of chats. Older messages, '
+              'photos and voice messages are permanently deleted from them and '
+              'stay only on the phones of the people in that chat, saved inside '
+              'the app. We cannot bring them back if you uninstall the app, clear '
+              'its data or lose your phone. A message that was reported to us is '
+              'kept for up to 90 days after the report so we can look into it.',
+          'Deleting a message for everyone, or deleting your account, also '
+              'removes those messages from other phones the next time the app is '
+              'opened there.',
         ],
       ),
       LegalSection(

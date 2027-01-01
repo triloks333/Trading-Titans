@@ -116,6 +116,7 @@ void main() {
     // Its chart is a WebView, which has no platform in tests; the route is what matters.
     while (tester.takeException() != null) {}
     expect(find.byType(OptionDetailScreen), findsOneWidget);
+    expect(find.textContaining(RegExp(r'^NIFTY \d+ \w{3}.* CE$')), findsOneWidget, reason: 'the title names the contract');
   });
 
   testWidgets('Futures segment switches the view', (tester) async {

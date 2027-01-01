@@ -9,6 +9,7 @@ import '../models/candle.dart';
 import 'churn_telemetry_service.dart';
 import 'currency_service.dart';
 import 'diagnostics_service.dart';
+import 'option_vol_service.dart';
 import 'price_store.dart';
 
 class MarketService {
@@ -156,7 +157,7 @@ class MarketService {
     }
 
     // 3. Hyphenated Option: RELIANCE-2026-10-27-3125-CE
-    final hypOpt = RegExp(r'^([A-Za-z&-]+)-(\d{4})-(\d{1,2})-(\d{1,2})-(\d+(?:\.\d+)?)-(CE|PE)$', caseSensitive: false).firstMatch(s);
+    final hypOpt = RegExp(r'^(.+)-(\d{4})-(\d{1,2})-(\d{1,2})-(\d+(?:\.\d+)?)-(CE|PE)$', caseSensitive: false).firstMatch(s);
     if (hypOpt != null) {
       final und = hypOpt.group(1)!.toUpperCase();
       final yyyy = hypOpt.group(2)!;
@@ -283,6 +284,7 @@ class MarketService {
     if (market == 'stock') {
       final deriv = parseDerivative(symbol);
       if (deriv != null) {
+        if (deriv.type == 'OPTION') await OptionVolService.ensure([deriv.underlying]);
         final spotQuote = await quote(deriv.underlying, 'stock');
         if (spotQuote != null && spotQuote.price > 0) {
           final daysToExpiry = MarketHours.daysToExpiry(
@@ -304,6 +306,7 @@ class MarketService {
               strike: deriv.strikePrice ?? spotQuote.price,
               daysToExpiry: daysToExpiry,
               symbol: deriv.underlying,
+              expiry: DateTime.tryParse(deriv.expiryDate ?? ''),
             );
             prevClose = OptionPricing.optionPremium(
               optionType: deriv.optionType ?? 'CE',
@@ -311,6 +314,7 @@ class MarketService {
               strike: deriv.strikePrice ?? spotQuote.price,
               daysToExpiry: daysToExpiry + 1.0,
               symbol: deriv.underlying,
+              expiry: DateTime.tryParse(deriv.expiryDate ?? ''),
             );
           }
           final pRounded = (price * 100).round() / 100.0;
@@ -488,26 +492,10 @@ class MarketService {
           if (nowUtc.difference(updatedAt.toUtc()) > _serverCacheMaxAge) {
             continue; // stale -> live fallback
           }
-          final price = (m['price'] as num?)?.toDouble() ?? 0.0;
-          if (price <= 0) continue;
+          final q = _quoteFromCacheRow(m, p.symbol, market);
+          if (q == null) continue;
           final reqKey = '${p.symbol}\x1F${p.market}';
-          final isUsdMarket = market == MarketHours.usStock || market == MarketHours.commodity;
-          result[reqKey] = Quote(
-            symbol: p.symbol,
-            yfSymbol: p.symbol,
-            name: m['name'] as String? ?? p.symbol,
-            price: price,
-            previousClose: (m['previous_close'] as num?)?.toDouble() ?? price,
-            change: (m['change'] as num?)?.toDouble() ?? 0.0,
-            changePct: (m['change_pct'] as num?)?.toDouble() ?? 0.0,
-            currency: isUsdMarket ? 'USD' : 'INR',
-            market: market,
-            source: 'cache',
-            dayLow: (m['day_low'] as num?)?.toDouble(),
-            dayHigh: (m['day_high'] as num?)?.toDouble(),
-            open: (m['open'] as num?)?.toDouble(),
-            fxRate: isUsdMarket ? CurrencyService.instance.usdInr : null,
-          );
+          result[reqKey] = q;
           resolved.add(reqKey);
         }
       } catch (_) {
@@ -515,6 +503,11 @@ class MarketService {
       }
     }
 
+    await OptionVolService.ensure([
+      for (final p in unique.values)
+        if (p.market == 'stock' && !resolved.contains('${p.symbol}\x1F${p.market}'))
+          if (parseDerivative(p.symbol) case final d? when d.type == 'OPTION') d.underlying,
+    ]);
     // Synthesize derivative quotes from underlying spot prices loaded in this batch
     for (final p in unique.values) {
       final reqKey = '${p.symbol}\x1F${p.market}';
@@ -543,6 +536,7 @@ class MarketService {
             strike: d.strikePrice ?? spotQuote.price,
             daysToExpiry: daysToExpiry,
             symbol: d.underlying,
+            expiry: DateTime.tryParse(d.expiryDate ?? ''),
           );
           prevClose = OptionPricing.optionPremium(
             optionType: d.optionType ?? 'CE',
@@ -550,6 +544,7 @@ class MarketService {
             strike: d.strikePrice ?? spotQuote.price,
             daysToExpiry: daysToExpiry + 1.0,
             symbol: d.underlying,
+            expiry: DateTime.tryParse(d.expiryDate ?? ''),
           );
         }
         final pRounded = (price * 100).round() / 100.0;
@@ -592,6 +587,89 @@ class MarketService {
     return result;
   }
 
+  /// A `quotes_cache` row as a [Quote] labelled [symbol], or null without a price.
+  static Quote? _quoteFromCacheRow(Map<String, dynamic> m, String symbol, String market) {
+    final price = (m['price'] as num?)?.toDouble() ?? 0.0;
+    if (price <= 0) return null;
+    final isUsdMarket = market == MarketHours.usStock || market == MarketHours.commodity;
+    return Quote(
+      symbol: symbol,
+      yfSymbol: symbol,
+      name: m['name'] as String? ?? symbol,
+      price: price,
+      previousClose: (m['previous_close'] as num?)?.toDouble() ?? price,
+      change: (m['change'] as num?)?.toDouble() ?? 0.0,
+      changePct: (m['change_pct'] as num?)?.toDouble() ?? 0.0,
+      currency: isUsdMarket ? 'USD' : 'INR',
+      market: market,
+      source: 'cache',
+      dayLow: (m['day_low'] as num?)?.toDouble(),
+      dayHigh: (m['day_high'] as num?)?.toDouble(),
+      open: (m['open'] as num?)?.toDouble(),
+      fxRate: isUsdMarket ? CurrencyService.instance.usdInr : null,
+    );
+  }
+
+  /// When [browseQuotes] last asked upstream for a symbol, so a long list never
+  /// repeats a live fetch on every poll.
+  static final Map<String, DateTime> _browseLiveAt = {};
+
+  /// True when a `quotes_cache` row written at [updatedAt] is still the current
+  /// price: written in the last two minutes while the market is open, or at or
+  /// after the last close once it is shut.
+  static bool isCurrentPrice(DateTime updatedAt, String market, {DateTime? now}) => !updatedAt
+      .isBefore(MarketHours.valuationTime(market, at: now).subtract(const Duration(minutes: 2)));
+
+  /// Prices for the visible part of a long list, keyed `symbol\x1Fmarket`.
+  ///
+  /// Same sources as [quotes], but it keeps using the last close while a market is
+  /// shut instead of fetching every row live, and asks upstream for a missing
+  /// symbol at most every 30s (10 min when shut). Never throws.
+  static Future<Map<String, Quote>> browseQuotes(List<({String symbol, String market})> pairs) async {
+    final result = <String, Quote>{};
+    final byMarket = <String, Set<String>>{};
+    for (final p in pairs) {
+      final pushed = PriceStore.instance.get(cacheKeyFor(p.symbol, p.market), p.market, requestedSymbol: p.symbol);
+      if (pushed != null) {
+        result['${p.symbol}\x1F${p.market}'] = pushed;
+      } else {
+        byMarket.putIfAbsent(p.market, () => {}).add(p.symbol);
+      }
+    }
+    final now = DateTime.now();
+    for (final MapEntry(key: market, value: symbols) in byMarket.entries) {
+      try {
+        DiagnosticsService.noteDbCall('quotes_cache.select(browse:$market)');
+        final rows = await Supabase.instance.client
+            .from('quotes_cache')
+            .select()
+            .inFilter('symbol', {for (final s in symbols) cacheKeyFor(s, market)}.toList())
+            .eq('market', market);
+        final bySymbol = {for (final r in rows) r['symbol'] as String: r};
+        for (final s in symbols) {
+          final row = bySymbol[cacheKeyFor(s, market)];
+          final at = DateTime.tryParse(row?['updated_at'] as String? ?? '');
+          if (row == null || at == null || !isCurrentPrice(at, market, now: now)) continue;
+          final q = _quoteFromCacheRow(row, s, market);
+          if (q != null) result['$s\x1F$market'] = q;
+        }
+      } catch (_) {
+        // Missing rows are asked for live below.
+      }
+      final gap = MarketHours.isOpen(market) ? const Duration(seconds: 30) : const Duration(minutes: 10);
+      await Future.wait([
+        for (final s in symbols)
+          if (!result.containsKey('$s\x1F$market') && now.difference(_browseLiveAt['$s\x1F$market'] ?? DateTime(2000)) > gap)
+            () async {
+              _browseLiveAt['$s\x1F$market'] = now;
+              final q = await quote(s, market);
+              if (q != null) result['$s\x1F$market'] = q;
+            }(),
+      ]);
+    }
+    return result;
+  }
+
   /// Canonical key used to look a symbol up in the server `quotes_cache`,
   /// matching exactly how the `refresh-quotes` job stores rows (underlying
   /// symbol for derivatives, index aliases mapped to canonical names, crypto
@@ -626,25 +704,7 @@ class MarketService {
           _serverCacheMaxAge) {
         return null; // stale -> fall through to a live fetch
       }
-      final price = (m['price'] as num?)?.toDouble() ?? 0.0;
-      if (price <= 0) return null;
-      final isUsdMarket = market == MarketHours.usStock || market == MarketHours.commodity;
-      return Quote(
-        symbol: symbol,
-        yfSymbol: symbol,
-        name: m['name'] as String? ?? symbol,
-        price: price,
-        previousClose: (m['previous_close'] as num?)?.toDouble() ?? price,
-        change: (m['change'] as num?)?.toDouble() ?? 0.0,
-        changePct: (m['change_pct'] as num?)?.toDouble() ?? 0.0,
-        currency: isUsdMarket ? 'USD' : 'INR',
-        market: market,
-        source: 'cache',
-        dayLow: (m['day_low'] as num?)?.toDouble(),
-        dayHigh: (m['day_high'] as num?)?.toDouble(),
-        open: (m['open'] as num?)?.toDouble(),
-        fxRate: isUsdMarket ? CurrencyService.instance.usdInr : null,
-      );
+      return _quoteFromCacheRow(m, symbol, market);
     } catch (_) {
       return null; // any failure -> live fallback, never breaks pricing
     }
@@ -679,17 +739,20 @@ class MarketService {
     return [];
   }
 
+  /// Price points over [range]. With [interval] (e.g. `15m`) both are honoured
+  /// exactly; without it the server picks bars to suit the range, daily for crypto.
   static Future<List<Map<String, dynamic>>> getHistory(
     String symbol,
     String market,
-    String range,
-  ) async {
+    String range, {
+    String? interval,
+  }) async {
     final normSym = normalizeSymbol(symbol, market);
     try {
       final response = await http
           .get(
             Uri.parse(
-              '$_functionsBase/market-history?symbol=${Uri.encodeQueryComponent(normSym)}&market=${Uri.encodeQueryComponent(market)}&range=${Uri.encodeQueryComponent(range)}',
+              '$_functionsBase/market-history?symbol=${Uri.encodeQueryComponent(normSym)}&market=${Uri.encodeQueryComponent(market)}&range=${Uri.encodeQueryComponent(range)}${interval == null ? '' : '&interval=${Uri.encodeQueryComponent(interval)}&strict=1'}',
             ),
             headers: _headers,
           )
@@ -927,32 +990,6 @@ class MarketService {
         close: arr[4].toDouble(),
       );
     }).toList();
-  }
-
-  static Future<Map<String, dynamic>?> simulateWhatIf(
-    String symbol,
-    String market,
-    double amount,
-    int years,
-  ) async {
-    try {
-      final response = await http
-          .post(
-            Uri.parse('$_functionsBase/whatif'),
-            headers: _headers,
-            body: jsonEncode({
-              'symbol': symbol,
-              'market': market,
-              'amount': amount,
-              'years_ago': years,
-            }),
-          )
-          .timeout(_timeout);
-      if (response.statusCode == 200) {
-        return jsonDecode(response.body);
-      }
-    } catch (_) {}
-    return null;
   }
 
   static Future<Map<String, dynamic>?> getOptionChain(

@@ -210,6 +210,9 @@ const noActivity = new Map<string, TodayActivity>()
     ['NSE:HDFCBANK26SEPFUT', 'HDFCBANK'],
     ['^NSEI-2026-09-01-24500-CE', 'NIFTY'],
     ['RELIANCE', 'RELIANCE'],
+    ['TATASTEEL26DEC150PE', 'TATASTEEL'],
+    ['360ONE26DEC1000CE', '360ONE'],
+    ['BAJAJ-AUTO-2026-12-29-9000-CE', 'BAJAJ-AUTO'],
   ]
   for (const [input, expected] of cases) {
     assert.equal(underlyingOf(input), expected, `underlyingOf(${input})`)

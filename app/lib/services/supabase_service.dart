@@ -10,11 +10,14 @@ import '../models/quote.dart';
 import '../models/position_model.dart';
 import '../models/price_alert.dart';
 import '../models/challenge.dart';
+import '../core/fo_symbol.dart';
 import '../core/market_hours.dart';
 import '../core/option_pricing.dart';
 import '../core/app_constants.dart';
+import 'avatar_store.dart';
 import 'currency_service.dart';
 import 'market_service.dart';
+import 'option_vol_service.dart';
 import 'fo_instruments_service.dart';
 import 'firebase_service.dart';
 import 'diagnostics_service.dart';
@@ -543,13 +546,7 @@ class SupabaseService {
       final blockedMargin = (row['margin_blocked'] as num?)?.toDouble() ?? 0.0;
 
       // Get the underlying spot price for settlement
-      String underlyingSymbol = symbol;
-      if (symbol.contains('-')) {
-        underlyingSymbol = symbol.split('-')[0];
-      } else if (symbol.contains(' ')) {
-        // Future symbols like "RELIANCE JUN FUT"
-        underlyingSymbol = symbol.split(' ')[0];
-      }
+      final underlyingSymbol = foUnderlying(symbol);
 
       double spotPrice = avgPrice; // fallback
       try {
@@ -741,33 +738,24 @@ class SupabaseService {
     }
   }
 
-  double _normalCDF(double x) {
-    final t = 1 / (1 + 0.2316419 * x.abs());
-    final d = 0.3989422804 * math.exp(-x * x / 2);
-    final p = d * t * (0.31938153 + t * (-0.356563782 + t * (1.781477937 + t * (-1.821255978 + t * 1.330274429))));
-    return x >= 0 ? 1 - p : p;
-  }
-
-  double _blackScholes(String optionType, double spot, double strike, double T) {
-    if (T <= 0) {
-      if (optionType == 'CE') {
-        return math.max(0.0, spot - strike);
-      } else {
-        return math.max(0.0, strike - spot);
-      }
-    }
-    const r = 0.065;
-    const sigma = 0.25;
-    final d1 = (math.log(spot / strike) + (r + 0.5 * sigma * sigma) * T) / (sigma * math.sqrt(T));
-    final d2 = d1 - sigma * math.sqrt(T);
-    
-    double price = 0.0;
-    if (optionType == 'CE') {
-      price = spot * _normalCDF(d1) - strike * math.exp(-r * T) * _normalCDF(d2);
-    } else {
-      price = strike * math.exp(-r * T) * _normalCDF(-d2) - spot * _normalCDF(-d1);
-    }
-    return math.max(0.05, (price * 100).round() / 100.0);
+  /// The user's newest filled order on one side of [symbol], or null if there is
+  /// none. Throws when it can't be read, so a caller never mistakes a failed
+  /// read for "no such trade".
+  Future<Order?> latestFill({required String symbol, required String market, required String side}) async {
+    final user = currentUser;
+    if (user == null) return null;
+    final row = await client
+        .from('orders')
+        .select()
+        .eq('user_id', user.id)
+        .eq('symbol', symbol)
+        .eq('market', market)
+        .eq('side', side)
+        .eq('status', 'executed')
+        .order('executed_at', ascending: false)
+        .limit(1)
+        .maybeSingle();
+    return row == null ? null : Order.fromJson(row);
   }
 
   /// Whether the signed-in user has ever placed an order. One indexed row read,
@@ -910,18 +898,8 @@ class SupabaseService {
       final activeRow = activeHoldingsMap[key];
       final instType = activeRow?['instrument_type'] as String? ?? 'EQUITY';
 
-      if (instType == 'OPTION' && symbol.contains('-')) {
-        final underlying = symbol.split('-')[0]; // e.g. RELIANCE
-        final underlyingKey = '$underlying\x1F$market';
-        underlyingKeyMap[key] = underlyingKey;
-        underlyingKeys.add(underlyingKey);
-      } else if (instType == 'FUTURE') {
-        // Extract underlying from future symbol: "RELIANCE JUN FUT" -> "RELIANCE"
-        String underlying = symbol;
-        if (symbol.contains(' ')) {
-          underlying = symbol.split(' ')[0];
-        }
-        final underlyingKey = '$underlying\x1F$market';
+      if (instType == 'OPTION' || instType == 'FUTURE') {
+        final underlyingKey = '${foUnderlying(symbol)}\x1F$market';
         underlyingKeyMap[key] = underlyingKey;
         underlyingKeys.add(underlyingKey);
       }
@@ -931,11 +909,8 @@ class SupabaseService {
     final keysToFetch = <String>{...allKeysList, ...underlyingKeys}
         .where((k) {
           // Skip fetching derivative symbols directly — they won't resolve
-          final sym = k.split('\x1F')[0];
-          final row = activeHoldingsMap[k];
-          final instType = row?['instrument_type'] as String? ?? 'EQUITY';
-          if (instType == 'OPTION' && sym.contains('-')) return false;
-          if (instType == 'FUTURE') return false;
+          final instType = activeHoldingsMap[k]?['instrument_type'] as String? ?? 'EQUITY';
+          if (instType == 'OPTION' || instType == 'FUTURE') return false;
           return true;
         })
         .toList();
@@ -943,6 +918,10 @@ class SupabaseService {
     final batch = await MarketService.quotes([
       for (final key in keysToFetch)
         (symbol: key.split('\x1F')[0], market: key.split('\x1F')[1]),
+    ]);
+    await OptionVolService.ensure([
+      for (final e in activeHoldingsMap.entries)
+        if (e.value['instrument_type'] == 'OPTION') foUnderlying(e.key.split('\x1F')[0]),
     ]);
     final fetchedQuotes = [for (final key in keysToFetch) batch[key]];
     final quotesMap = <String, Quote?>{};
@@ -985,8 +964,6 @@ class SupabaseService {
         final normUnderlyingKey = '${MarketService.normalizeSymbol(uparts[0], uparts[1])}\x1F${uparts[1]}';
         final underlyingQuote = quotesMap[underlyingKey] ?? quotesMap[normUnderlyingKey];
         
-        final spotPrice = underlyingQuote?.price ?? 0.0;
-        final spotPrevClose = underlyingQuote?.previousClose ?? spotPrice;
         final strikePrice = (activeRow?['strike_price'] as num?)?.toDouble() ?? 0.0;
         final optType = activeRow?['option_type'] as String? ?? 'CE';
         final expiryStr = activeRow?['expiry_date'] as String?;
@@ -1000,11 +977,18 @@ class SupabaseService {
           market: market,
           fallback: 0.0,
         );
-        final T = math.max(0.0001, daysLeft) / 365.0;
-        currentPrice = _blackScholes(optType, spotPrice, strikePrice, T);
-
-        final tYesterday = (math.max(0.0, daysLeft) + 1.0) / 365.0;
-        previousClose = _blackScholes(optType, spotPrevClose, strikePrice, tYesterday);
+        double mark(double? spot, double days) => OptionPricing.positionMark(
+              instrumentType: 'OPTION',
+              optionType: optType,
+              strike: strikePrice,
+              spot: spot,
+              daysToExpiry: days,
+              entryPrice: avgPrice,
+              underlying: uparts[0],
+              expiry: DateTime.tryParse(expiryStr ?? ''),
+            );
+        currentPrice = mark(underlyingQuote?.price, daysLeft);
+        previousClose = mark(underlyingQuote?.previousClose, math.max(0.0, daysLeft) + 1.0);
 
         // If created today, override previousClose with avgPrice
         final createdAtStr = activeRow?['created_at'] as String?;
@@ -1294,12 +1278,13 @@ class SupabaseService {
   }
 
   Future<Quote?> getQuote(String symbol, String market, {String? expiryDate}) async {
-    final parts = symbol.split('-');
-    final isOption = parts.length >= 5 && (parts.last == 'CE' || parts.last == 'PE');
+    final option = MarketService.parseDerivative(symbol);
+    final isOption = option?.type == 'OPTION';
     final isFuture = symbol.contains(' FUT');
 
     if (market == 'stock' && (isOption || isFuture)) {
-      final underlyingSymbol = isOption ? parts[0] : symbol.split(' ')[0];
+      final underlyingSymbol = isOption ? option!.underlying : symbol.split(' ')[0];
+      if (isOption) await OptionVolService.ensure([underlyingSymbol]);
       final spotQuote = await MarketService.quote(underlyingSymbol, market);
       if (spotQuote == null) return null;
 
@@ -1323,29 +1308,26 @@ class SupabaseService {
       } else {
         // Option — priced with the shared Black-Scholes estimator so the LTP
         // matches the portfolio screen and the limit-fill engine exactly.
-        final strikePrice = double.tryParse(parts[4]) ?? 0.0;
-        final optType = parts.last;
+        final strikePrice = option!.strikePrice ?? 0.0;
+        final optType = option.optionType ?? 'CE';
+        final expiry = DateTime.tryParse(option.expiryDate ?? '');
 
         // Same reason as the futures branch above: theta decays against the
         // valuation time, not the wall clock, so a closed market holds its premium.
-        final daysToExpiry = MarketHours.daysToExpiry(
-          DateTime.tryParse(
-            '${parts[1]}-${parts[2].padLeft(2, '0')}-${parts[3].padLeft(2, '0')}',
-          ),
-        );
+        final daysToExpiry = MarketHours.daysToExpiry(expiry);
 
-        price = OptionPricing.optionPremium(
-          optionType: optType,
-          spot: spotQuote.price,
-          strike: strikePrice,
-          daysToExpiry: daysToExpiry,
-        );
-        previousClose = OptionPricing.optionPremium(
-          optionType: optType,
-          spot: spotQuote.previousClose,
-          strike: strikePrice,
-          daysToExpiry: daysToExpiry + 1.0,
-        );
+        double mark(double spot, double days) => OptionPricing.positionMark(
+              instrumentType: 'OPTION',
+              optionType: optType,
+              strike: strikePrice,
+              spot: spot,
+              daysToExpiry: days,
+              entryPrice: 0,
+              underlying: underlyingSymbol,
+              expiry: expiry,
+            );
+        price = mark(spotQuote.price, daysToExpiry);
+        previousClose = mark(spotQuote.previousClose, daysToExpiry + 1.0);
       }
 
       final change = price - previousClose;
@@ -1419,6 +1401,7 @@ class SupabaseService {
       return null;
     }
     if (rows.isEmpty) return null;
+    await OptionVolService.ensure([und]);
 
     final Map<String, List<Map<String, dynamic>>> byExpiry = {};
     for (final r in rows) {
@@ -1477,15 +1460,16 @@ class SupabaseService {
     double spot, double prevClose, double daysToExpiry,
     {num? realOi, num? realClose}
   ) {
+    final expiryDay = DateTime.tryParse(expiry);
     // Same Black-Scholes model as the fill engine (execute-pending-orders) and
     // Portfolio, so the chain shows the price an order actually fills at. The
     // real NSE close is kept as `nse_close` for the strike detail; it is not
     // used for pricing because the bhavcopy can be days old and untraded
     // contracts carry placeholder closes (e.g. a ₹1,495 OTM put with OI 0).
     final price = OptionPricing.optionPremium(
-      optionType: optType, spot: spot, strike: strike, daysToExpiry: daysToExpiry, symbol: clean);
+      optionType: optType, spot: spot, strike: strike, daysToExpiry: daysToExpiry, symbol: clean, expiry: expiryDay);
     final prev = OptionPricing.optionPremium(
-      optionType: optType, spot: prevClose, strike: strike, daysToExpiry: daysToExpiry + 1.0, symbol: clean);
+      optionType: optType, spot: prevClose, strike: strike, daysToExpiry: daysToExpiry + 1.0, symbol: clean, expiry: expiryDay);
     final change = price - prev;
     final changePct = prev > 0 ? (change / prev) * 100.0 : 0.0;
     // Open interest: use the REAL value from the NSE bhavcopy when available
@@ -1515,7 +1499,7 @@ class SupabaseService {
       'change': change,
       'change_pct': changePct,
       'open_interest': oi,
-      'implied_volatility': OptionPricing.sigmaFor(clean) * 100,
+      'implied_volatility': (OptionPricing.contractVol(clean, expiryDay, strike) ?? OptionPricing.sigmaFor(clean)) * 100,
       'volume': (oi * 0.4).round(),
       'bid': (price * 0.98 * 100).round() / 100,
       'ask': (price * 1.02 * 100).round() / 100,
@@ -1672,14 +1656,14 @@ class SupabaseService {
     return session;
   }
 
-  /// Reads the user's saved mobile number from `auth.users` metadata or `profiles.phone`.
+  /// Where the checkout remembers the mobile number on this phone.
+  static const phonePrefKey = 'tt_checkout_phone_v1';
+
+  /// Reads the user's saved mobile number: the one from Edit profile
+  /// (`profiles.phone`), else the one an older app version kept in `auth.users`.
   Future<String?> getSavedPhoneNumber() async {
     final user = currentUser;
     if (user == null) return null;
-    final metaPhone = user.userMetadata?['phone'] as String?;
-    if (metaPhone != null && metaPhone.trim().isNotEmpty) {
-      return metaPhone.trim();
-    }
     try {
       final row = await client
           .from('profiles')
@@ -1689,7 +1673,8 @@ class SupabaseService {
       final dbPhone = (row?['phone'] as String?)?.trim();
       if (dbPhone != null && dbPhone.isNotEmpty) return dbPhone;
     } catch (_) {}
-    return null;
+    final metaPhone = (user.userMetadata?['phone'] as String?)?.trim();
+    return metaPhone == null || metaPhone.isEmpty ? null : metaPhone;
   }
 
   /// Polls `payment_orders` / `subscriptions` until `razorpay-webhook` has
@@ -1701,31 +1686,34 @@ class SupabaseService {
     final deadline = DateTime.now().add(timeout);
     while (DateTime.now().isBefore(deadline)) {
       try {
-        if (session.kind == 'subscription') {
-          final subId = session.subscriptionId ?? session.orderId;
-          if (subId != null) {
-            final row = await client
-                .from('subscriptions')
-                .select('status')
-                .eq('provider_subscription_id', subId)
-                .maybeSingle();
-            if (row?['status'] == 'active') return true;
-          }
-        }
-        if (session.orderId != null) {
-          final row = await client
-              .from('payment_orders')
-              .select('status, credited_at')
-              .eq('provider_order_id', session.orderId!)
-              .maybeSingle();
-          if (row?['credited_at'] != null || row?['status'] == 'paid') {
-            return true;
-          }
-        }
+        if (await isPaymentGranted(session)) return true;
       } catch (_) {}
       await Future.delayed(const Duration(milliseconds: 1500));
     }
     return false;
+  }
+
+  /// Whether `razorpay-webhook` has credited [session]. Throws when the server
+  /// cannot be reached, so "offline" is never mistaken for "not paid".
+  Future<bool> isPaymentGranted(PaymentSession session) async {
+    if (session.kind == 'subscription') {
+      final subId = session.subscriptionId ?? session.orderId;
+      if (subId != null) {
+        final row = await client
+            .from('subscriptions')
+            .select('status')
+            .eq('provider_subscription_id', subId)
+            .maybeSingle();
+        if (row?['status'] == 'active') return true;
+      }
+    }
+    if (session.orderId == null) return false;
+    final row = await client
+        .from('payment_orders')
+        .select('status, credited_at')
+        .eq('provider_order_id', session.orderId!)
+        .maybeSingle();
+    return row?['credited_at'] != null || row?['status'] == 'paid';
   }
 
   Future<Map<String, dynamic>> getAutopsy() async {
@@ -2024,6 +2012,9 @@ class SupabaseService {
     String? expiryDate,
     bool isIntraday = false,
     bool isExitOrder = false,
+    double? amount,
+    double? triggerPrice,
+    String? clientOrderId,
   }) async {
     if (!_useServerPlaceOrder) {
       return _placeOrderLocal(
@@ -2053,6 +2044,9 @@ class SupabaseService {
       'isMarket': isMarket,
       'instrumentType': instrumentType,
       'isExitOrder': isExitOrder,
+      'amount': ?amount,
+      'triggerPrice': ?triggerPrice,
+      'clientOrderId': ?clientOrderId,
       'price': ?price,
       'strikePrice': ?strikePrice,
       'optionType': ?optionType,
@@ -2995,12 +2989,7 @@ class SupabaseService {
       final sym = row['symbol'] as String? ?? '';
       final mkt = row['market'] as String? ?? 'stock';
       final itype = row['instrument_type'] as String? ?? 'EQUITY';
-      String u = sym;
-      if (itype == 'OPTION' && sym.contains('-')) {
-        u = sym.split('-')[0];
-      } else if (itype == 'FUTURE' && sym.contains(' ')) {
-        u = sym.split(' ')[0];
-      }
+      final u = itype == 'EQUITY' ? sym : foUnderlying(sym);
       underlyingsToWarm.add('$u\x1F$mkt');
     }
     await Future.wait(underlyingsToWarm.map((k) {
@@ -3059,11 +3048,7 @@ class SupabaseService {
         String name = symbol;
 
         final bool isDerivative = instrumentType == 'FUTURE' || instrumentType == 'OPTION';
-        final underlyingSymbol = (instrumentType == 'OPTION' && symbol.contains('-'))
-            ? symbol.split('-')[0]
-            : (instrumentType == 'FUTURE' && symbol.contains(' '))
-                ? symbol.split(' ')[0]
-                : symbol;
+        final underlyingSymbol = isDerivative ? foUnderlying(symbol) : symbol;
 
         final quote = await MarketService.quote(underlyingSymbol, market);
         if (quote == null) continue;
@@ -3088,11 +3073,16 @@ class SupabaseService {
                 daysLeft = DateTime.parse(expiryDate).difference(DateTime.now()).inHours / 24.0;
               } catch (_) {}
             }
-            execPrice = OptionPricing.optionPremium(
+            await OptionVolService.ensure([underlyingSymbol]);
+            execPrice = OptionPricing.positionMark(
+              instrumentType: 'OPTION',
               optionType: optionType ?? 'CE',
-              spot: quote.price,
               strike: strike,
+              spot: quote.price,
               daysToExpiry: daysLeft,
+              entryPrice: 0,
+              underlying: underlyingSymbol,
+              expiry: DateTime.tryParse(expiryDate ?? ''),
             );
           }
         } else {
@@ -3745,15 +3735,40 @@ class SupabaseService {
   /// look broken. AEROENTER sell 500 was placed at 149 and modified to 145.80,
   /// but only `price` moved, so it went on being tested against 149 while the
   /// card read 145.80 — an LTP of 146.03 looked like a missed fill and was not.
+  /// Rupees set aside for this user's waiting orders. Mirrors the rule in
+  /// place_pending_order; zero when it can't be read, since the server decides.
+  Future<double> cashSetAside() async {
+    try {
+      final user = currentUser;
+      if (user == null) return 0;
+      final rows = await client.from('orders').select('reserved_inr, waiting_reason').eq('user_id', user.id).eq('status', 'pending');
+      return (rows as List)
+          .where((r) => r['waiting_reason'] != 'insufficient_funds')
+          .fold<double>(0, (sum, r) => sum + ((r['reserved_inr'] as num?)?.toDouble() ?? 0));
+    } catch (_) {
+      return 0;
+    }
+  }
+
+  static String newClientOrderId() {
+    final random = math.Random.secure();
+    return List.generate(16, (_) => random.nextInt(256).toRadixString(16).padLeft(2, '0')).join();
+  }
+
   Future<void> modifyOrder({
     required String orderId,
     required double quantity,
     required double price,
     required bool isLimit,
+    double? triggerPrice,
+    double? amount,
   }) async {
     await _invokeOrderFunction('modify-order', {
       'orderId': orderId,
-      'quantity': quantity,
+      // An amount order has no share count to send: the fill decides it.
+      if (amount == null) 'quantity': quantity,
+      'amount': ?amount,
+      'triggerPrice': ?triggerPrice,
       // Omitted for a market order: it has no trigger, and the server rejects a
       // price change on one rather than storing a limit it should not have.
       if (isLimit) 'price': price,
@@ -4689,9 +4704,30 @@ class SupabaseService {
 
   Future<void> setShareTrades(bool on) => client.rpc('set_share_trades', params: {'p_on': on});
 
-  Future<Map<String, dynamic>?> getTraderProfile(String traderId) async {
-    final res = await client.rpc('trader_profile', params: {'p_trader': traderId});
+  /// What anyone may see about a member; null when the account is gone. The
+  /// fields are chosen by `public_profile()` (20261224000000).
+  Future<Map<String, dynamic>?> getPublicProfile(String userId) async {
+    final res = await client.rpc('public_profile', params: {'p_user': userId});
     return res == null ? null : Map<String, dynamic>.from(res as Map);
+  }
+
+  /// Saves your own name, bio and phone number; blank clears the last two. The
+  /// server's refusals start with `profile: ` (20261225000000).
+  Future<void> updateMyProfile({required String name, required String bio, required String phone}) =>
+      client.rpc('update_my_profile', params: {'p_name': name, 'p_bio': bio, 'p_phone': phone});
+
+  /// Admin only, checked on the server.
+  Future<void> adminClearBio(String userId) => client.rpc('admin_clear_bio', params: {'p_user': userId});
+
+  /// [reason] is 'photo', 'name', 'impersonation' or 'other'.
+  Future<void> reportProfile(String userId, String reason) =>
+      client.rpc('report_profile', params: {'p_user': userId, 'p_reason': reason});
+
+  /// Admin only, checked on the server. [block] also stops them adding another.
+  Future<void> adminRemoveAvatar(String userId, {required bool block}) async {
+    final path = await client.rpc('admin_remove_avatar', params: {'p_user': userId, 'p_block': block}) as String?;
+    // The profile no longer points at the file; deleting it kills old links too.
+    if (path != null) await client.storage.from(AvatarStore.bucket).remove([path]);
   }
 
   /// Throws a PLAN_LIMIT error for free accounts; see [PlanLimitException.from].

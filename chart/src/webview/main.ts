@@ -5,7 +5,7 @@ import { palette } from '../core/theme'
 import { defaultTemplate } from '../data/templates'
 import { loadPrefs, savePrefs } from '../data/prefs'
 import { sanitise, type TemplateEntry } from '../core/templates'
-import { cacheKeyFor } from '../core/symbols'
+import { cacheKeyFor, isOption } from '../core/symbols'
 import { fetchHistory } from '../data/history'
 import { fetchLiveQuote } from '../data/quote'
 import { streamLive, type LiveStream } from '../data/stream'
@@ -294,6 +294,12 @@ function paintIndicators(): void {
   renderLegend(NO_HOVER)
 }
 
+/** What is on the chart. Also keys its drawings, so a line drawn at a share's price
+ * does not show up on its option's chart. */
+function drawnName(): string {
+  return isOption(symbol, market) ? symbol : cacheKeyFor(symbol, market)
+}
+
 async function load(): Promise<void> {
   if (!symbol) return
   const token = ++loadToken
@@ -303,12 +309,9 @@ async function load(): Promise<void> {
   const c = ensureChart()
   c.setCurrency(shownCurrency())
   c.setTimeframe(period.interval)
-  // The instrument actually drawn, not the string Flutter passed. An option
-  // charts its underlying, so captioning it `NIFTY-2026-09-30-25000-CE` would
-  // name a contract whose price is nowhere on the chart. `cacheKeyFor` already
-  // collapses derivatives, index aliases and CoinDCX perpetuals to the plain
-  // name, which is exactly the human label wanted here.
-  c.setSubtitle(`${cacheKeyFor(symbol, market)} · ${period.label}`)
+  // The instrument actually drawn, as a person would name it: an option by its own
+  // name, anything else collapsed from index aliases and CoinDCX perpetuals.
+  c.setSubtitle(`${drawnName()} · ${period.label}`)
   send('loading')
 
   try {
@@ -510,7 +513,7 @@ const drawBar = document.getElementById('draw')!
 function wireDrawing(): void {
   const layer = ensureChart().drawings()
   layer.onChange((all) => {
-    if (symbol) saveDrawings(cacheKeyFor(symbol, market), all)
+    if (symbol) saveDrawings(drawnName(), all)
   })
 
   const buttons = drawBar.querySelectorAll<HTMLButtonElement>('[data-tool]')
@@ -541,7 +544,7 @@ function wireDrawing(): void {
 /** Restores this instrument's drawings. Called after each successful load. */
 function restoreDrawings(): void {
   if (!symbol) return
-  ensureChart().drawings().replaceAll(loadDrawings(cacheKeyFor(symbol, market)))
+  ensureChart().drawings().replaceAll(loadDrawings(drawnName()))
 }
 
 wireDrawing()

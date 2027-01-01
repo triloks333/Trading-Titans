@@ -7,6 +7,7 @@ import '../../core/money.dart';
 import '../../models/quote.dart';
 import '../../services/market_service.dart';
 import '../../services/nav_tab_service.dart';
+import '../../services/churn_telemetry_service.dart';
 import '../../services/theme_service.dart';
 import '../../widgets/auth_kit.dart';
 import '../../widgets/empty_state.dart';
@@ -491,6 +492,12 @@ class _WatchlistScreenState extends State<WatchlistScreen> {
             icon: Icons.star_border_rounded,
             title: 'No stocks in this list',
             message: 'Star stocks and crypto to track them here, then move them between lists.',
+            actionLabel: 'Find stocks',
+            onAction: () {
+              ChurnTelemetryService.instance.recordButtonTap('watchlist_empty_find_stocks');
+              Navigator.of(context).popUntil((r) => r.isFirst);
+              NavTabService.goToTab(NavTabService.trade);
+            },
           ),
         ),
         add,

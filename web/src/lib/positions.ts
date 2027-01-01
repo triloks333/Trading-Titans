@@ -238,7 +238,9 @@ export function buildPositions(input: BuildPositionsInput): Position[] {
     // into a premium or a futures price.
     const spot = Number(quoteFor(underlyingOf(f.symbol), 'stock')?.price) || 0
     const dte = daysToExpiry(f.expiry_date)
-    const ltp = isOption
+    // No spot, no opinion: hold the position at cost. Priced off a zero spot, a
+    // put reads as worth its full strike and a call as worthless.
+    const ltp = spot <= 0 ? avg : isOption
       ? optionPremium({
           optionType: f.option_type || 'CE',
           spot,
@@ -288,23 +290,36 @@ export function buildPositions(input: BuildPositionsInput): Position[] {
   return out.sort((a, b) => b.displayValue - a.displayValue)
 }
 
+const CONTRACT_FORMS = [
+  /^(.+?)-\d{4}-\d{1,2}-\d{1,2}(?:-.*)?$/,
+  /^(\S+)\s.*$/,
+  /^(.+?)\d{2}(?:JAN|FEB|MAR|APR|MAY|JUN|JUL|AUG|SEP|OCT|NOV|DEC)(?:FUT|\d+(?:\.\d+)?(?:CE|PE))$/,
+  /^(.+?)\d{2}[1-9OND]\d{2}\d+(?:\.\d+)?(?:CE|PE)$/,
+  /^(.+)-FUT$/,
+]
+
 /**
  * Underlying behind an F&O symbol, for the spot lookup.
  *
- * Mirrors `extractUnderlying` in the engine, including the index aliases. Kept
+ * Includes the engine's index aliases. Kept
  * narrow on purpose: it only has to find a `quotes_cache` key.
  */
 export function underlyingOf(symbolRaw: string): string {
   let s = (symbolRaw || '').toUpperCase().trim()
   if (s.startsWith('NSE:') || s.startsWith('BSE:')) s = s.slice(4)
   if (s.endsWith('-EQ')) s = s.slice(0, -3)
-  if (s.includes(' ')) s = s.split(' ')[0]
-  if (s.includes('-')) s = s.split('-')[0]
+  // Whole contract forms, so names that start with a digit (360ONE) or hold a
+  // dash (BAJAJ-AUTO) survive. Keep in step with app/lib/core/fo_symbol.dart.
+  for (const form of CONTRACT_FORMS) {
+    const m = form.exec(s)
+    if (m) {
+      s = m[1]
+      break
+    }
+  }
   if (s === '^NSEI' || s === 'NSEI' || s === 'NIFTY50') return 'NIFTY'
   if (s === '^NSEBANK' || s === 'NSEBANK') return 'BANKNIFTY'
   if (s === '^BSESN' || s === 'SENSEX') return 'SENSEX'
-  const digit = s.search(/\d/)
-  if (digit > 0) s = s.slice(0, digit)
   return s
 }
 

@@ -25,6 +25,8 @@ void main() {
     // Set via app.wallet_reason by convert_guest_account() in
     // supabase/migrations/20260822000000_guest_conversion.sql.
     'conversion_bonus',
+    // Set by contest_settle() for the Titans Cup winner.
+    'cup_prize',
   ];
 
   group('sign decides credit vs debit', () {
