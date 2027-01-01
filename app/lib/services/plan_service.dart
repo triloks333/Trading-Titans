@@ -59,6 +59,8 @@ class PlanService extends ChangeNotifier {
   bool _limitsEnforced = false;
   bool _trialEligible = false;
   DateTime? _passEndsAt;
+  DateTime? _planEndsAt;
+  Map<String, int> _pricePaise = const {};
 
   /// The cap for [feature] on this account, or null when unlimited.
   int? limitFor(String feature) => _limitsEnforced ? _limits[feature]?.limit : null;
@@ -77,7 +79,35 @@ class PlanService extends ChangeNotifier {
 
   /// When the current 7-day pass runs out, or null without one.
   DateTime? get passEndsAt => _passEndsAt;
+
+  /// When the bought Pro or Titan plan runs out (not a 7-day pass), or null
+  /// without one. Also null from a server too old to extend a running plan, so
+  /// callers must only offer "buy again" when this is set.
+  DateTime? get planEndsAt => _planEndsAt;
   bool get isTitan => _tier == 'titan';
+
+  /// The live rupee price of [sku] ("₹59") from the catalogue, or null before it
+  /// has loaded. Pop-ups quote prices through this and leave the figure out when
+  /// it is null, so they can never promise a price the checkout doesn't charge.
+  String? rupeePrice(String sku) => _rupees(_pricePaise[sku]);
+
+  /// The cheapest top-up's live rupee price, or null before it has loaded.
+  String? get cheapestTopUpPrice {
+    final prices = [for (final e in _pricePaise.entries) if (e.key.startsWith('topup_')) e.value];
+    return prices.isEmpty ? null : _rupees(prices.reduce((a, b) => a < b ? a : b));
+  }
+
+  static String? _rupees(int? paise) => paise == null ? null : PlanOption._formatMinor(paise, '₹');
+
+  @visibleForTesting
+  void debugSet({String? tier, DateTime? planEndsAt, DateTime? passEndsAt, bool trialEligible = false, Map<String, int> prices = const {}}) {
+    _tier = tier ?? 'free';
+    _planEndsAt = planEndsAt;
+    _passEndsAt = passEndsAt;
+    _trialEligible = trialEligible;
+    _pricePaise = prices;
+    notifyListeners();
+  }
 
   /// Titan-only tools (strategy basket orders, the Greeks risk panel). Open to
   /// everyone while limits are off, matching the server.
@@ -93,8 +123,8 @@ class PlanService extends ChangeNotifier {
   int? get chartDays => limitFor(PlanFeature.chartDays);
 
   /// Re-reads usage, e.g. after a trade, so counters stay honest.
-  /// "Continue free" on the first-week offer: gives up the ₹1 week for good, so
-  /// the 7-day pass is ₹29 from now on. Server-side, so reinstalling doesn't reset it.
+  /// "Continue free" on the first-week offer: gives up the ₹1 week for good.
+  /// Server-side, so reinstalling doesn't reset it.
   Future<void> declineTrial() async {
     try {
       await Supabase.instance.client.rpc('decline_pro_trial');
@@ -111,6 +141,7 @@ class PlanService extends ChangeNotifier {
       _limits = const {};
       _trialEligible = false;
       _passEndsAt = null;
+      _planEndsAt = null;
       notifyListeners();
       return;
     }
@@ -130,6 +161,7 @@ class PlanService extends ChangeNotifier {
       _limitsEnforced = res['enforced'] == true;
       _trialEligible = res['trial_eligible'] == true;
       _passEndsAt = DateTime.tryParse('${res['pass_ends_at'] ?? ''}')?.toLocal();
+      _planEndsAt = DateTime.tryParse('${res['plan_ends_at'] ?? ''}')?.toLocal();
       final t = res['tier'];
       if (t is String) _tier = t;
       notifyListeners();
@@ -146,25 +178,22 @@ class PlanService extends ChangeNotifier {
   bool get saleActive => _saleActive;
   DateTime? get saleEndsAt => _saleEndsAt;
 
-  /// A rupee figure in marketing copy ("from ₹199"), at sale price while a sale
-  /// runs. Real prices come from [PlanOption]; this is only for banner text.
-  /// shortcut: assumes a 50% sale rounded down, like the migration. Read the
-  /// ratio from the catalogue if a sale ever uses another discount.
-  String marketingRupees(int full) => '₹${_saleActive ? full ~/ 2 : full}';
-
   Future<void> refresh() async {
     final client = Supabase.instance.client;
 
     // Before the signed-out check: the catalogue is public and the sale banner
     // shows to everyone.
     try {
-      final row = await client
+      final rows = await client
           .from('plan_catalogue')
-          .select('sale_ends_at')
-          .eq('is_active', true)
-          .not('compare_at_paise', 'is', null)
-          .limit(1)
-          .maybeSingle();
+          .select('sku, price_paise, compare_at_paise, sale_ends_at')
+          .eq('is_active', true);
+      final prices = {for (final r in rows) r['sku'] as String: (r['price_paise'] as num).toInt()};
+      if (!mapEquals(prices, _pricePaise)) {
+        _pricePaise = prices;
+        notifyListeners();
+      }
+      final row = rows.where((r) => r['compare_at_paise'] != null).firstOrNull;
       final active = row != null;
       final ends = DateTime.tryParse(row?['sale_ends_at'] as String? ?? '')?.toLocal();
       if (active != _saleActive || ends != _saleEndsAt) {
@@ -173,7 +202,7 @@ class PlanService extends ChangeNotifier {
         notifyListeners();
       }
     } catch (e) {
-      debugPrint('PlanService: could not read sale state: $e');
+      debugPrint('PlanService: could not read prices: $e');
     }
 
     // Signed out: reset, or a badge would linger from the previous account.
@@ -311,7 +340,7 @@ class PlanOption {
 
   bool get isSubscription => kind == 'subscription';
 
-  /// A prepaid 7-day Pro pass (₹1 trial week or ₹29 week), not a running plan.
+  /// A prepaid 7-day Pro pass (the ₹1 first week), not a running plan.
   bool get isWeekPass => billingInterval == 'weekly';
 
   bool get onSale => compareAtPaise != null;

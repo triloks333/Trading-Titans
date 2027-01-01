@@ -115,7 +115,7 @@ class Glossary {
       definition:
           'The price you pay to buy one unit of an option. Total cost = '
           'premium × lot size × number of lots.',
-      example: 'Premium ₹120 × lot size 50 = ₹6,00,000 to buy 1 lot.',
+      example: 'Premium ₹120 × lot size 65 = ₹7,800 to buy 1 lot of NIFTY.',
       category: 'Options',
     ),
     GlossaryTerm(
@@ -229,7 +229,7 @@ class Glossary {
       definition:
           'Futures & options are bought in fixed bundles called lots, not '
           'single units. You always trade in whole lots.',
-      example: '1 lot of NIFTY = 50 units. Buying 2 lots = 100 units.',
+      example: '1 lot of NIFTY = 65 units. Buying 2 lots = 130 units.',
       category: 'Futures & Margin',
     ),
     GlossaryTerm(
@@ -237,7 +237,7 @@ class Glossary {
       definition:
           'The number of units in one lot. It is fixed by the exchange and '
           'differs per stock or index.',
-      example: 'NIFTY lot size is 50; many stocks have their own lot sizes.',
+      example: 'NIFTY lot size is 65; many stocks have their own lot sizes.',
       category: 'Futures & Margin',
     ),
     GlossaryTerm(

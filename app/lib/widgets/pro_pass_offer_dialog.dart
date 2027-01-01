@@ -15,9 +15,9 @@ import 'upgrade_sheet.dart';
 /// The Pro offer shown when a free user lands in the app after signing in.
 ///
 /// An account that has never paid gets a choice: Pro for 7 days at ₹1, or carry
-/// on free and upgrade later at ₹29 for 7 days. Picking free gives up the ₹1 week
-/// (recorded on the server). After that, the ₹29 pass is offered at most once a
-/// week. Never on iOS (Apple requires StoreKit for digital goods) and never with
+/// on free and upgrade later. Picking free gives up the ₹1 week (recorded on the
+/// server). After that, 30 days of Pro is offered at most once a week, at the
+/// price in the catalogue. Never on iOS (Apple requires StoreKit for digital goods) and never with
 /// monetisation off.
 class ProPassOffer {
   static const _prefKey = 'tt_pro_pass_offer_last_shown_v1';
@@ -25,21 +25,22 @@ class ProPassOffer {
   static Future<void> maybeShow(BuildContext context) async {
     if (kIsWeb || Platform.isIOS) return;
     if (!context.read<AppFlagsService>().monetizationEnabled) return;
-    // The passes are sold in rupees only.
+    // This offer quotes rupee prices only.
     if (billedInUsd) return;
     final auth = context.read<AuthService>();
     if (auth.isGuest || auth.user == null) return;
 
     final plan = PlanService.instance;
-    await plan.refreshUsage();
+    // Prices as well as usage: the pop-up must quote what checkout will charge.
+    await plan.refresh();
     if (!context.mounted || plan.isPaid) return;
 
     final trial = plan.trialEligible;
     final prefs = await SharedPreferences.getInstance();
     final last = DateTime.tryParse(prefs.getString(_prefKey) ?? '');
     final now = DateTime.now();
-    // The ₹1 choice waits at most a day if they backed out of checkout; the ₹29
-    // reminder waits a week.
+    // The ₹1 choice waits at most a day if they backed out of checkout; the
+    // 30-day offer waits a week.
     final gap = trial ? const Duration(hours: 20) : const Duration(days: 7);
     if (last != null && now.difference(last) < gap) return;
     await prefs.setString(_prefKey, now.toIso8601String());
@@ -53,8 +54,9 @@ class ProPassOffer {
           ? _TrialChoiceDialog(
               onTrial: () => openPlans(context, sku: 'pro_trial_week'),
               onFree: () => plan.declineTrial(),
+              monthPrice: plan.rupeePrice('pro_monthly'),
             )
-          : _WeekPassDialog(onStart: () => openPlans(context, sku: 'pro_week')),
+          : ProMonthDialog(price: plan.rupeePrice('pro_monthly'), onStart: () => openPlans(context, sku: 'pro_monthly')),
     );
   }
 }
@@ -86,10 +88,13 @@ Widget _perk(String f, {Color? color}) => Padding(
 
 /// First week: pick ₹1 Pro or free. No "maybe later": it's a one-time choice.
 class _TrialChoiceDialog extends StatelessWidget {
-  const _TrialChoiceDialog({required this.onTrial, required this.onFree});
+  const _TrialChoiceDialog({required this.onTrial, required this.onFree, this.monthPrice});
 
   final VoidCallback onTrial;
   final VoidCallback onFree;
+
+  /// The live price of 30 days of Pro, or null when it could not be read.
+  final String? monthPrice;
 
   @override
   Widget build(BuildContext context) {
@@ -141,7 +146,7 @@ class _TrialChoiceDialog extends StatelessWidget {
               ]),
             ),
             const SizedBox(height: 12),
-            // Option 2: free now, ₹29 later.
+            // Option 2: free now, Pro later.
             Container(
               padding: const EdgeInsets.all(14),
               decoration: BoxDecoration(
@@ -155,7 +160,7 @@ class _TrialChoiceDialog extends StatelessWidget {
                 ]),
                 const SizedBox(height: 8),
                 _perk('3 F&O trades a month, 3 autopsies, 1 What-If a day', color: AppColors.ink4),
-                _perk('Upgrade any time: Pro is ₹29 for 7 days', color: AppColors.ink4),
+                _perk(monthPrice == null ? 'Upgrade to Pro any time' : 'Upgrade any time: Pro is $monthPrice for 30 days', color: AppColors.ink4),
                 const SizedBox(height: 6),
                 OutlinedButton(
                   style: OutlinedButton.styleFrom(minimumSize: const Size.fromHeight(46)),
@@ -178,9 +183,13 @@ class _TrialChoiceDialog extends StatelessWidget {
   }
 }
 
-/// After the first week: the ₹29 pass, at most once a week.
-class _WeekPassDialog extends StatelessWidget {
-  const _WeekPassDialog({required this.onStart});
+/// After the first week: 30 days of Pro, at most once a week.
+@visibleForTesting
+class ProMonthDialog extends StatelessWidget {
+  const ProMonthDialog({super.key, required this.onStart, this.price});
+
+  /// The live catalogue price, or null when it could not be read.
+  final String? price;
 
   final VoidCallback onStart;
 
@@ -192,12 +201,12 @@ class _WeekPassDialog extends StatelessWidget {
       child: Padding(
         padding: const EdgeInsets.fromLTRB(22, 22, 22, 12),
         child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-          _badge('7-DAY PASS'),
+          _badge('30 DAYS OF PRO'),
           const SizedBox(height: 14),
-          Text('Get Pro for 7 days at ₹29',
+          Text(price == null ? 'Get Pro for 30 days' : 'Get Pro for 30 days at $price',
               textAlign: TextAlign.center, style: AppFonts.sans(size: 20, weight: FontWeight.w700, color: AppColors.ink)),
           const SizedBox(height: 8),
-          Text('Unlock everything in Pro for a week. No auto-renewal.',
+          Text('Unlock everything in Pro for 30 days. No auto-renewal.',
               textAlign: TextAlign.center, style: AppFonts.sans(size: 13.5, color: AppColors.ink3, height: 1.45)),
           const SizedBox(height: 16),
           for (final f in _proPerks) _perk(f),
@@ -213,7 +222,7 @@ class _WeekPassDialog extends StatelessWidget {
               Navigator.of(context).pop();
               onStart();
             },
-            child: Text('Start Pro for ₹29', style: AppFonts.sans(size: 15, weight: FontWeight.w700, color: Colors.white)),
+            child: Text(price == null ? 'See Pro' : 'Start Pro for $price', style: AppFonts.sans(size: 15, weight: FontWeight.w700, color: Colors.white)),
           ),
           TextButton(
             onPressed: () {

@@ -20,14 +20,13 @@ Future<void> openPlans(BuildContext context, {String? sku}) async {
 bool get billedInUsd => CurrencyService.instance.billingCurrency == Currency.usd;
 
 /// The SKU to pitch for a feature: the ₹1 week while the account qualifies, Titan
-/// for Titan-only tools, otherwise the ₹29 week. The week passes have no dollar
-/// price, so accounts billed in dollars get Pro Monthly.
+/// for Titan-only tools, otherwise Pro Monthly. The ₹1 week has no dollar price,
+/// so accounts billed in dollars always get Pro Monthly.
 String pitchSku({bool needsTitan = false}) {
   final plan = PlanService.instance;
   if (needsTitan) return 'titan_monthly';
-  if (billedInUsd) return 'pro_monthly';
-  if (plan.trialEligible) return 'pro_trial_week';
-  return 'pro_week';
+  if (plan.trialEligible && !billedInUsd) return 'pro_trial_week';
+  return 'pro_monthly';
 }
 
 /// The sheet shown when a free or Pro user reaches something their plan doesn't
@@ -43,13 +42,14 @@ Future<void> showUpgradeSheet(
   ChurnTelemetryService.instance.recordPaywallStep('upgrade_sheet_$source');
   final plan = PlanService.instance;
   final sku = pitchSku(needsTitan: needsTitan);
+  final price = billedInUsd ? null : plan.rupeePrice(sku);
   final cta = needsTitan
       ? 'See Titan'
-      : billedInUsd
+      : price == null
           ? 'See Pro plans'
-          : plan.trialEligible
-          ? 'Try Pro for 7 days at ₹1'
-          : 'Get Pro for 7 days at ₹29';
+          : sku == 'pro_trial_week'
+              ? 'Try Pro for 7 days at $price'
+              : 'Get Pro for 30 days at $price';
   await showModalBottomSheet<void>(
     context: context,
     backgroundColor: AppColors.pureWhite,

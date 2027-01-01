@@ -1,10 +1,12 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:mobile/services/plan_service.dart';
 import 'package:mobile/widgets/animated_premium_banner.dart';
 
 void main() {
   testWidgets('AnimatedPremiumBanner renders title, badge, CTA and responds to tap', (tester) async {
     var tapped = false;
+    PlanService.instance.debugSet(prices: {'topup_mini': 2900, 'topup_max': 9900, 'pro_trial_week': 100});
 
     await tester.pumpWidget(
       MaterialApp(
@@ -19,7 +21,7 @@ void main() {
     );
 
     // Initial frame
-    expect(find.text('START FROM ₹199'), findsOneWidget);
+    expect(find.text('START FROM ₹29'), findsOneWidget);
     expect(find.text('Boost Your Capital'), findsOneWidget);
     expect(find.text('Top Up Now'), findsOneWidget);
 

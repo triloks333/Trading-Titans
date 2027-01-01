@@ -68,7 +68,7 @@ class LegalDoc {
 class LegalDocs {
   LegalDocs._();
 
-  static const String lastUpdated = 'December 23, 2026';
+  static const String lastUpdated = 'January 1, 2027';
 
   /// Version string recorded against a user's acceptance.
   ///
@@ -143,15 +143,16 @@ class LegalDocs {
           'Purchases are made on our website and processed by Razorpay. The app '
               'never asks for and never receives your card, UPI or bank '
               'details.',
-          'Plans renew automatically at the end of each billing period, at the '
-              'same price, until you cancel. Monthly plans renew monthly; '
-              'annual plans renew annually.',
-          'You can cancel any time from the link in your Razorpay receipt or by '
-              'emailing support. Cancelling stops future renewals; your access '
-              'continues to the end of the period you have already paid for.',
-          'If a renewal payment fails we may retry it. If it keeps failing, '
-              'paid features stop and the account returns to the free plan. '
-              'Demo cash you have already been given is never taken back.',
+          'Plans are one-time payments for a fixed period, shown before you pay '
+              '(for example 30 days). They do not renew automatically and we '
+              'never charge you again unless you buy again.',
+          'If you buy the same plan again before it ends, the new period starts '
+              'when the current one runs out.',
+          'When a plan ends, paid features stop and the account returns to the '
+              'free plan. Demo cash you have already been given is never taken '
+              'back.',
+          'We may change prices or what a plan includes. A change never applies '
+              'to a period you have already paid for.',
           'If anyone asks you to pay for Trading Titans anywhere other than our '
               'own website checkout, it is not us. Please report it to the '
               'support email below.',
@@ -169,7 +170,7 @@ class LegalDocs {
           'Charged but nothing delivered: refunded in full. If your payment '
               'succeeded and your plan or demo cash never appeared, contact us.',
           'Charged twice for the same thing: the duplicate is refunded in full.',
-          'A renewal you did not intend: contact us within 7 days of the charge '
+          'A purchase you did not intend: contact us within 7 days of the charge '
               'and, if the period is substantially unused, we will refund it.',
           'Change of mind after use, dissatisfaction with simulated results, or '
               'demo cash already spent in the simulator, are not refundable.',

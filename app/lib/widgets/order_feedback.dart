@@ -64,8 +64,12 @@ Future<void> maybeAskForRating(NavigatorState navigator, Order order, {DateTime?
   final rate = await showDialog<bool>(
     context: navigator.context,
     builder: (dialogContext) => AlertDialog(
-      title: Text('Nice profit! Enjoying Trading Titans?', style: AppText.cardTitle),
-      content: Text('A quick rating on the Play Store helps other new traders find us.', style: AppText.body),
+      // AppText colours are for light backgrounds; in dark mode the title was dark ink
+      // on a dark dialog. Take the colours from the dialog's own theme instead.
+      title: Text('Nice profit! Enjoying Trading Titans?',
+          style: AppText.cardTitle.copyWith(color: Theme.of(dialogContext).colorScheme.onSurface)),
+      content: Text('A quick rating on the Play Store helps other new traders find us.',
+          style: AppText.body.copyWith(color: Theme.of(dialogContext).colorScheme.onSurfaceVariant)),
       actions: [
         TextButton(
           key: const Key('rating_ask_later'),

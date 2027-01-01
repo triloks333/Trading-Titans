@@ -6,11 +6,11 @@
  * - Free core educational simulator with starting virtual demo cash (₹1,100 on signup, ₹500 in guest mode).
  * - Optional paid subscriptions (Pro and Titan tiers) and one-time virtual cash top-up packs.
  * - Secure billing via Razorpay, Google Play In-App Billing, and Apple App Store StoreKit.
- * - Auto-renewal terms compliant with Apple App Store Guideline 3.1.2.
+ * - Paid plans are one-time payments for a fixed period; nothing auto-renews.
  * - Explicit disclaimers: simulated trading only, zero real-world monetary value, no broker connectivity, no financial advice.
  */
 
-export const LAST_UPDATED = 'December 23, 2026';
+export const LAST_UPDATED = 'January 1, 2027';
 export const SUPPORT_EMAIL = 'support@thetradingtitans.com';
 export const COMPANY_NAME = 'Kashivwealth Management LLP';
 export const BRAND_NAME = 'Trading Titans';
@@ -51,17 +51,17 @@ export const TERMS: LegalDoc = {
       heading: '2. Free Core Platform and Optional Paid Subscriptions',
       paragraphs: [
         'Trading Titans is free to download and use. Every registered account receives a free starting virtual balance of ₹1,100 (or ₹500 in instant guest mode) and can earn additional virtual capital by completing educational challenges, daily tasks, and maintaining login streaks. Core simulator features, real-time charts, and educational leaderboards remain accessible at no cost.',
-        'To support advanced learners, we offer optional paid subscription plans (Pro and Titan tiers) and optional one-time demo-cash top-up packs. Purchasing a plan or pack is entirely voluntary and is never required to use the Platform.',
-        'What a payment buys: A payment buys access to premium educational simulator features, advanced analytical tools, founder mentorship sessions, and simulated non-redeemable demo balances. You are NEVER purchasing real money, securities, financial assets, investment returns, or financial advisory.',
+        'To support advanced learners, we offer optional paid plans (Pro and Titan tiers) and optional one-time demo-cash top-up packs. Purchasing a plan or pack is entirely voluntary and is never required to use the Platform.',
+        'What a payment buys: A payment buys access to premium educational simulator features, advanced analytical tools, and simulated non-redeemable demo balances. You are NEVER purchasing real money, securities, financial assets, investment returns, or financial advisory.',
       ],
       bullets: [
-        'Pro Subscription: Available on monthly (₹149/mo or $2/mo) and annual (₹1,199/yr or $13/yr) billing cycles. Includes the PRO badge, advanced technical analytics, and a monthly virtual demo stipend of ₹50,000.',
-        'Titan Subscription: Available on monthly (₹799/mo or $9/mo) and annual (₹5,999/yr or $64/yr) billing cycles. Includes the TITAN badge, 1-on-1 VIP Founder Mentorship sessions, full options tooling, and a monthly virtual demo stipend of ₹5,00,000.',
-        'One-Time Virtual Top-Up Packs: Non-expiring simulated demo cash packages (Boost: ₹199 for ₹1,00,000 demo cash; Plus: ₹599 for ₹5,00,000 demo cash; Max: ₹999 for ₹10,00,000 demo cash).',
+        'Pro Plan: ₹59 (or $0.69 outside India) for 30 days. Includes the PRO badge, advanced technical analytics, and ₹50,000 of virtual demo cash with every 30 days bought.',
+        'Titan Plan: ₹99 (or $0.99 outside India) for 30 days. Includes the TITAN badge, full options tooling, and ₹5,00,000 of virtual demo cash with every 30 days bought.',
+        'One-Time Virtual Top-Up Packs: Non-expiring simulated demo cash packages (Mini: ₹29 for ₹11,000 demo cash; Boost: ₹49 for ₹1,00,000 demo cash; Plus: ₹79 for ₹5,00,000 demo cash; Max: ₹99 for ₹10,00,000 demo cash).',
         'Taxes & Pricing: Prices are inclusive of all applicable Goods and Services Tax (GST) and statutory taxes. The price displayed at checkout is the final invoice amount.',
         'Payment Gateways: Online payments are processed securely through certified, PCI-DSS compliant third-party payment gateways (including Razorpay, Google Play In-App Billing, and Apple App Store StoreKit). We never handle, store, or receive your raw credit/debit card numbers or UPI PINs.',
-        'Auto-Renewal Terms (Apple Guideline 3.1.2 & Standard Subscriptions): Subscriptions automatically renew at the end of each recurring billing period (monthly or annually) at the same regular price unless cancelled. For iOS subscriptions, your Apple ID Account will be charged for renewal within 24 hours prior to the end of the current period.',
-        'Managing & Cancelling Subscriptions: You can cancel your subscription at any time. For web/Android subscriptions, manage your subscription from the link in your payment receipt, in-app billing settings, or by emailing support@thetradingtitans.com. For Apple iOS subscriptions, manage or cancel auto-renewal in your Apple ID Account Settings. Cancelling stops future recurring billing while maintaining your paid benefits through the end of the current prepaid billing period.',
+        'No Auto-Renewal: Plans are one-time payments for a fixed period, shown before you pay. They do not renew automatically and you are never charged again unless you buy again. If you buy the same plan again before it ends, the new period starts when the current one runs out.',
+        'When a Plan Ends: Paid features stop and the account returns to the free plan. Demo cash already granted is not taken back. There is nothing to cancel. Questions: support@thetradingtitans.com.',
       ],
     },
     {
@@ -72,7 +72,7 @@ export const TERMS: LegalDoc = {
       bullets: [
         'Non-Delivery / Technical Failure: If a payment was successfully charged but the corresponding subscription tier or virtual grant failed to activate on your account, we will investigate and either activate the plan immediately or issue a full refund.',
         'Duplicate Charges: If an erroneous duplicate charge occurs for the exact same order or billing period, the duplicate payment will be refunded in full.',
-        'Accidental Recurring Renewal: If an annual or monthly renewal was charged unintentionally, contact us within 7 days of the renewal charge. If the subscription benefits during that new period are substantially unused, we will process a full refund for that billing cycle.',
+        'Accidental Purchase: If you bought a plan by mistake, contact us within 7 days of the charge. If the plan benefits are substantially unused, we will process a full refund for that period.',
         'Non-Refundable Scenarios: Voluntarily changing your mind after utilizing features, dissatisfaction with simulated trading results, or demo cash that has already been spent within the simulation cannot be refunded.',
         'How to Request a Refund: Email support@thetradingtitans.com from your registered account email with the transaction ID or invoice reference. Our billing team reviews requests within 3 business days, and approved refunds are returned to the original payment source within 5 to 7 business days.',
         'Terminated Accounts: Accounts terminated due to violation of acceptable use, manipulation, or fraudulent behavior forfeit all refund eligibility.',
