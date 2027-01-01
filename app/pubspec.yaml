@@ -92,15 +92,15 @@ dev_dependencies:
   sqflite_common_ffi: ">=2.3.6 <2.4.2"
   sqlite3: ^2.9.0
 
-# Android wears the Christmas logo until 28 December 2026; iOS keeps the normal one.
+# Android wears the New Year 2027 logo; iOS keeps the normal one.
 # How to go back, or move to the next logo: branding/README.md
 flutter_launcher_icons:
   android: true
   ios: false
   image_path: "assets/logo/logo.png"
-  image_path_android: "branding/christmas/logo.png"
-  adaptive_icon_background: "#291B12"
-  adaptive_icon_foreground: "branding/christmas/icon_foreground.png"
+  image_path_android: "branding/newyear2027/logo.png"
+  adaptive_icon_background: "#443226"
+  adaptive_icon_foreground: "branding/newyear2027/icon_foreground.png"
   adaptive_icon_foreground_inset: 0
   remove_alpha_ios: true
 
