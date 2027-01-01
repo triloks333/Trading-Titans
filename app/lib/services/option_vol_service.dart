@@ -27,7 +27,12 @@ class OptionVolService {
   static Future<void> _ensure(String u) {
     final next = _next[u];
     if (u.isEmpty || (next != null && DateTime.now().isBefore(next))) return Future.value();
-    return _inFlight[u] ??= _load(u).whenComplete(() => _inFlight.remove(u));
+    // The block body matters: `() => _inFlight.remove(u)` would hand whenComplete the
+    // removed future, which is this future itself, so it waited on itself forever and
+    // the first option chain after app start never stopped loading.
+    return _inFlight[u] ??= _load(u).whenComplete(() {
+      _inFlight.remove(u);
+    });
   }
 
   static Future<void> _load(String u) async {

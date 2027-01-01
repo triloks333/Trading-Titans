@@ -39,6 +39,57 @@ function isExcludedUser(email?: string | null, name?: string | null): boolean {
   return false;
 }
 
+// deno-lint-ignore no-explicit-any
+type PlanRow = any;
+
+/// What to offer someone who once tried to buy [sku]: that pack while it is still
+/// sold, otherwise the 30-day plan of the same tier. The 7-day passes are never
+/// pitched here.
+function currentSku(sku: string, plans: Map<string, PlanRow>): string {
+  const plan = plans.get(sku);
+  if (plan?.is_active && plan.billing_interval !== "weekly") return sku;
+  return sku.startsWith("titan_") ? "titan_monthly" : "pro_monthly";
+}
+
+/// Whether the stored payment link still charges today's price for a pack that is
+/// still sold. "unknown" when Razorpay could not be asked.
+async function linkState(
+  linkId: string,
+  sku: string,
+  plans: Map<string, PlanRow>,
+): Promise<"ok" | "stale" | "closed" | "unknown"> {
+  try {
+    const res = await fetch(`https://api.razorpay.com/v1/payment_links/${linkId}`, {
+      headers: { Authorization: RZP_AUTH },
+    });
+    if (!res.ok) {
+      await res.body?.cancel();
+      return res.status === 400 || res.status === 404 ? "closed" : "unknown";
+    }
+    const link = await res.json();
+    if (link.status !== "created") return "closed";
+    const same = currentSku(sku, plans) === sku &&
+      Number(link.amount) === Number(plans.get(sku)?.price_paise);
+    return same ? "ok" : "stale";
+  } catch (_) {
+    return "unknown";
+  }
+}
+
+async function cancelLink(linkId: string): Promise<boolean> {
+  try {
+    const res = await fetch(`https://api.razorpay.com/v1/payment_links/${linkId}/cancel`, {
+      method: "POST",
+      headers: { Authorization: RZP_AUTH, "Content-Type": "application/json" },
+      body: "{}",
+    });
+    await res.body?.cancel();
+    return res.ok;
+  } catch (_) {
+    return false;
+  }
+}
+
 let infraReady = false;
 async function ensureInfraAndCron() {
   if (infraReady || !DB_URL) return;
@@ -183,6 +234,40 @@ Deno.serve(async (req: Request) => {
       }
     }
 
+    // 1b. Links keep the price they were made with. Cancel every open one that no
+    // longer matches plan_catalogue, so nobody is sent or can pay an old price.
+    // Links that could not be checked or cancelled are left out of this run.
+    let staleCancelled = 0;
+    const holdBack = new Set<string>();
+    const openLogs = (logs ?? []).filter((l) =>
+      l.payment_link_id && !l.completed_at && !paidUserIds.has(l.user_id)
+    );
+    for (let i = 0; i < openLogs.length; i += 5) {
+      await Promise.all(openLogs.slice(i, i + 5).map(async (l) => {
+        const state = await linkState(l.payment_link_id, l.sku, planMap);
+        if (state === "ok") return;
+        if (state === "unknown" || (state === "stale" && !(await cancelLink(l.payment_link_id)))) {
+          holdBack.add(l.user_id);
+          return;
+        }
+        if (state === "stale") staleCancelled++;
+        l.payment_link_id = null;
+        l.short_url = null;
+        await supabase
+          .from("winback_reminder_log")
+          .update({ payment_link_id: null, short_url: null, updated_at: new Date().toISOString() })
+          .eq("user_id", l.user_id);
+      }));
+    }
+
+    // Run right after a price change: clears old-price links, messages nobody.
+    if (body.links_only === true) {
+      return new Response(
+        JSON.stringify({ ok: true, checked: openLogs.length, stale_cancelled: staleCancelled, could_not_check: holdBack.size }),
+        { headers: { "Content-Type": "application/json" } },
+      );
+    }
+
     // 2. Group unpaid users from payment_orders (older than 24h so we don't nag mid-checkout)
     const unpaidByUser = new Map<string, Record<string, unknown>[]>();
     for (const o of orders ?? []) {
@@ -192,6 +277,9 @@ Deno.serve(async (req: Request) => {
       list.push(o);
       unpaidByUser.set(uid, list);
     }
+
+    const pro = planMap.get("pro_monthly");
+    const proPrice = pro?.is_active ? ` for ₹${Number(pro.price_paise) / 100}` : "";
 
     let emailedCount = 0;
     let smsCount = 0;
@@ -210,6 +298,8 @@ Deno.serve(async (req: Request) => {
         continue;
       }
 
+      if (holdBack.has(uid)) continue;
+
       if (existingLog?.last_sent_at) {
         const elapsed = now - new Date(existingLog.last_sent_at).getTime();
         if (elapsed < minIntervalMs) {
@@ -222,10 +312,11 @@ Deno.serve(async (req: Request) => {
       const best = uorders.reduce((a, b) =>
         Number(b.amount_paise ?? 0) > Number(a.amount_paise ?? 0) ? b : a
       );
-      const sku = String(existingLog?.sku ?? best.sku);
+      const sku = currentSku(String(existingLog?.sku ?? best.sku), planMap);
       const plan = planMap.get(sku);
-      const planTitle = String(plan?.title ?? sku);
-      const amountInr = Math.max(Number(plan?.price_paise ?? 19900), 2900);
+      if (!plan?.is_active) continue;
+      const planTitle = String(plan.title);
+      const amountInr = Number(plan.price_paise);
       const phone =
         prof?.phone ??
         existingLog?.phone ??
@@ -270,7 +361,9 @@ Deno.serve(async (req: Request) => {
       };
 
       // Send Email & SMS reminder via Razorpay (auto-recreating link if missing/expired)
+      // A fresh link already emails and texts the customer itself.
       let sentEmail = false;
+      let fresh = false;
       let sentSms = false;
       if (plinkId) {
         const emailRes = await fetch(
@@ -284,14 +377,15 @@ Deno.serve(async (req: Request) => {
         if (emailRes.ok) {
           sentEmail = true;
         } else {
-          sentEmail = await createFreshLink();
+          sentEmail = fresh = await createFreshLink();
         }
       } else {
-        sentEmail = await createFreshLink();
+        sentEmail = fresh = await createFreshLink();
       }
       if (sentEmail) emailedCount++;
 
-      if (phone && plinkId) {
+      if (fresh && phone) smsCount++;
+      if (!fresh && phone && plinkId) {
         const smsRes = await fetch(
           `https://api.razorpay.com/v1/payment_links/${plinkId}/notify_by/sms`,
           {
@@ -309,7 +403,7 @@ Deno.serve(async (req: Request) => {
       const isSub = sku.startsWith("pro_") || sku.startsWith("titan_");
       const pushBody = isSub
         ? `Hi ${name}, your ${planTitle} pass is ready with 1-tap UPI (no AutoPay mandate needed). Unlock F&O trading + monthly demo cash today!`
-        : `Hi ${name}, your ${planTitle} pack is waiting! Complete your top-up in 1 tap with UPI or upgrade to Pro Monthly (₹149/mo) for monthly stipends.`;
+        : `Hi ${name}, your ${planTitle} pack is waiting! Complete your top-up in 1 tap with UPI or get 30 days of Pro${proPrice}.`;
 
       const { error: notifErr } = await supabase.from("notifications").insert({
         user_id: uid,
@@ -335,7 +429,7 @@ Deno.serve(async (req: Request) => {
         reminder_count: nextCount,
         last_sent_at: new Date().toISOString(),
         updated_at: new Date().toISOString(),
-      });
+      }, { onConflict: "user_id" });
     }
 
     return new Response(
@@ -345,6 +439,7 @@ Deno.serve(async (req: Request) => {
         sms: smsCount,
         push: pushCount,
         newly_completed_and_stopped: newlyCompleted,
+        stale_links_cancelled: staleCancelled,
         skipped_recent: skippedRecent,
         skipped_excluded: skippedExcluded,
       }),

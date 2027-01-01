@@ -52,7 +52,7 @@ class ChatMessage {
   /// Timestamp when the message was last edited by its author.
   final DateTime? editedAt;
 
-  /// Optional in-app route tag (/top-up, /mentorship, etc.) attached to the message.
+  /// Optional in-app route tag (/top-up, /plans, etc.) attached to the message.
   final String? actionRoute;
 
   /// The message this one answers. The other reply fields are null when that

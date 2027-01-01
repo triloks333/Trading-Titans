@@ -198,11 +198,14 @@ export function Plans() {
 
   const all = plans.data ?? []
   const subscriptions = all
-    .filter((p) => p.kind === 'subscription' && p.billing_interval === interval)
+    .filter((p) => p.kind === 'subscription' && p.billing_interval === (hasAnnual ? interval : 'monthly'))
     .sort((a, b) => a.price_paise - b.price_paise)
   const topups = all
     .filter((p) => p.kind === 'one_time')
     .sort((a, b) => a.price_paise - b.price_paise)
+
+  // Yearly plans can be off sale; then there is nothing to toggle.
+  const hasAnnual = all.some((p) => p.billing_interval === 'annual')
 
   // Annual vs monthly, computed rather than asserted, so a price change in the
   // database cannot leave a stale "save 33%" on the page. Computed in the billing
@@ -255,7 +258,7 @@ export function Plans() {
         </Card>
       )}
 
-      {/* ── One-time top-ups (₹199 Boost on top) ───────────────────────────── */}
+      {/* ── One-time top-ups ─────────────────────────────────────────────── */}
       <Card>
         <CardHeader
           title="One-time top-ups"
@@ -305,9 +308,9 @@ export function Plans() {
       {/* ── Subscriptions ──────────────────────────────────────────────────── */}
       <Card>
         <CardHeader
-          title="Subscriptions"
-          subtitle="Instant 30-day or 1-year pass via 1-tap UPI, Card, or Netbanking — no auto-debit mandates required."
-          action={
+          title="Plans"
+          subtitle="Pay once by UPI, card or netbanking. Plans do not renew by themselves."
+          action={hasAnnual && (
             <div className="flex rounded-md border border-birch bg-cream p-0.5">
               {(['monthly', 'annual'] as BillingInterval[]).map((i) => (
                 <button
@@ -327,7 +330,7 @@ export function Plans() {
                 </button>
               ))}
             </div>
-          }
+          )}
         />
 
         {plans.isLoading ? (
@@ -343,6 +346,7 @@ export function Plans() {
                 plan={p}
                 currency={billing}
                 current={myTier === p.tier}
+                included={myTier === 'titan' && p.tier === 'pro'}
                 busy={busySku === p.sku}
                 disabled={busySku !== null}
                 onBuy={() => void buy(p)}
@@ -360,7 +364,7 @@ export function Plans() {
           Razorpay; we never see your card details.
         </p>
         <p>
-          Subscriptions renew automatically until cancelled. By continuing to a
+          Plans are one-time payments and do not renew by themselves. By continuing to a
           payment you agree to our{' '}
           <button
             onClick={() => setReading(TERMS)}
@@ -461,6 +465,7 @@ function PlanCard({
   plan,
   currency,
   current,
+  included,
   busy,
   disabled,
   onBuy,
@@ -468,6 +473,8 @@ function PlanCard({
   plan: Plan
   currency: BillingCurrency
   current: boolean
+  /** Pro while Titan is running: Titan already includes it. */
+  included: boolean
   busy: boolean
   disabled: boolean
   onBuy: () => void
@@ -496,7 +503,7 @@ function PlanCard({
         {planPrice(plan, currency)}
       </p>
       <p className="text-[11px] text-ink-4">
-        per {plan.billing_interval === 'annual' ? 'year' : 'month'},{' '}
+        for {plan.billing_interval === 'annual' ? '1 year' : '30 days'},{' '}
         {currency === 'USD' ? 'taxes' : 'GST'} included
         {perMonth !== null && ` · works out to ${inCurrency(perMonth, currency)}/mo`}
       </p>
@@ -510,7 +517,7 @@ function PlanCard({
             <strong className="font-semibold text-ink">
               {compactMoney(plan.monthly_stipend)}
             </strong>{' '}
-            demo cash every month
+            demo cash with every {plan.billing_interval === 'annual' ? 'year' : '30 days'} you buy
           </span>
         </li>
         <li className="flex items-start gap-2">
@@ -540,13 +547,15 @@ function PlanCard({
         <Button
           className="w-full"
           variant={isTitan ? 'dark' : 'primary'}
-          disabled={disabled || current}
+          disabled={disabled || included}
           onClick={onBuy}
         >
           {busy ? (
             <Loader2 className="h-4 w-4 animate-spin" />
+          ) : included ? (
+            'Included in Titan'
           ) : current ? (
-            'Your current plan'
+            `Add ${plan.billing_interval === 'annual' ? '1 more year' : '30 more days'}`
           ) : (
             `Get ${plan.title}`
           )}

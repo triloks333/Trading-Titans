@@ -22,7 +22,7 @@
  * `accept_terms` RPC, so a mismatch would make it impossible to tell whether two
  * users accepted the same text.
  */
-export const TERMS_VERSION = 'December 23, 2026'
+export const TERMS_VERSION = 'January 1, 2027'
 
 export const LEGAL_LAST_UPDATED = TERMS_VERSION
 export const SUPPORT_EMAIL = 'support@thetradingtitans.com'
@@ -118,18 +118,15 @@ export const TERMS: LegalDoc = {
           'at checkout is the amount you pay.',
         'Payments are processed by Razorpay. We do not receive or store your ' +
           'card, UPI or bank details.',
-        'Plans renew automatically at the end of each billing period, at the same ' +
-          'price, until you cancel. Monthly plans renew monthly; annual plans ' +
-          'renew annually.',
-        'You may cancel at any time, from the link in your Razorpay receipt or by ' +
-          'emailing us. Cancelling stops future renewals; access continues until ' +
-          'the end of the period you have already paid for.',
-        'If a renewal payment fails we may retry it. If it keeps failing, paid ' +
-          'features stop and the account returns to the free plan. Nothing you ' +
-          'have already been given is taken back.',
-        'We may change prices or what a plan includes. A price change never ' +
-          'applies to a period you have already paid for, and we will tell you ' +
-          'before it applies to a renewal.',
+        'Plans are one-time payments for a fixed period, shown before you pay (for ' +
+          'example 30 days). They do not renew automatically and we never charge ' +
+          'you again unless you buy again.',
+        'If you buy the same plan again before it ends, the new period starts when ' +
+          'the current one runs out.',
+        'When a plan ends, paid features stop and the account returns to the free ' +
+          'plan. Nothing you have already been given is taken back.',
+        'We may change prices or what a plan includes. A change never applies to a ' +
+          'period you have already paid for.',
       ],
     },
     {
@@ -144,7 +141,7 @@ export const TERMS: LegalDoc = {
         'Charged but nothing delivered: we refund in full. If your payment ' +
           'succeeded and your plan or demo cash did not appear, contact us.',
         'Charged twice for the same thing: we refund the duplicate in full.',
-        'Cancelled a renewal you did not intend: contact us within 7 days of the ' +
+        'A purchase you did not intend: contact us within 7 days of the ' +
           'charge and, if the period is substantially unused, we will refund it.',
         'Change of mind after use, or dissatisfaction with simulated results, is ' +
           'not refundable. Nor is demo cash that has been spent in the simulator.',

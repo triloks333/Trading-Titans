@@ -7,15 +7,14 @@
 /// razorpay-webhook, after a signature-verified payment event.
 ///
 /// ONE-TIME & PREPAID SUBSCRIPTION ORDERS
-/// By default, both top-ups and subscriptions (`pro_monthly`, `titan_monthly`,
-/// `pro_annual`, `titan_annual`) create a standard 1-tap Razorpay Order
-/// (`/v1/orders`) rather than forcing a 10-year UPI AutoPay e-Mandate
-/// (`/v1/subscriptions`), which previously caused 97.5% of Indian UPI buyers to
-/// drop off or time out. When the order is paid, `razorpay-webhook` activates the
-/// user's subscription for 30 days (monthly) or 365 days (annual) and credits
-/// their monthly stipend via `apply_subscription_charge`.
-/// If a caller explicitly passes `recurring: true`, the `/v1/subscriptions`
-/// mandate path remains available.
+/// Both top-ups and plans (`pro_monthly`, `titan_monthly`, ...) create a standard
+/// 1-tap Razorpay Order (`/v1/orders`), never a UPI AutoPay mandate, which caused
+/// 97.5% of Indian UPI buyers to drop off. When the order is paid,
+/// `razorpay-webhook` activates the plan for 30 days (monthly) or 365 days
+/// (annual) and credits its stipend via `apply_subscription_charge`. Buying the
+/// running plan again is allowed: the webhook adds the new days after the current
+/// ones. There is no recurring path: Razorpay plans carry a fixed price of their
+/// own, which would not follow a price change in `plan_catalogue`.
 
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.39.7";
 import { Client as PgClient } from "https://deno.land/x/postgres@v0.19.3/mod.ts";
@@ -37,7 +36,6 @@ function json(body: unknown, status = 200) {
   });
 }
 
-const TOTAL_COUNT: Record<string, number> = { monthly: 120, annual: 10 };
 const TIER_RANK: Record<string, number> = { free: 0, pro: 1, titan: 2 };
 
 const PAY_PAGE = Deno.env.get("PAY_PAGE_URL") ??
@@ -158,7 +156,6 @@ Deno.serve(async (req: Request) => {
     const sku = typeof body.sku === "string" ? body.sku.trim() : "";
     if (!sku) return json({ error: "sku required" }, 400);
     const hosted = body.mode === "hosted";
-    const useRecurringMandate = body.recurring === true;
     const submittedPhone = normalizePhone(body.contact ?? body.phone);
 
     const supabase = createClient(SUPABASE_URL, SERVICE_ROLE);
@@ -174,7 +171,7 @@ Deno.serve(async (req: Request) => {
 
     const { data: plan } = await supabase
       .from("plan_catalogue")
-      .select("sku, tier, kind, title, price_paise, price_usd_cents, billing_interval, razorpay_plan_id, razorpay_plan_id_usd, is_active")
+      .select("sku, tier, kind, title, price_paise, price_usd_cents, billing_interval, is_active")
       .eq("sku", sku).maybeSingle();
 
     if (!plan || plan.is_active !== true) {
@@ -234,11 +231,10 @@ Deno.serve(async (req: Request) => {
     }
 
     // An open downshift offer (intel_offer_grants: 50%, then 75%) lowers the
-    // price of a prepaid order. The recurring mandate path keeps the plan price,
-    // since Razorpay plans have a fixed amount. A lookup failure charges full price.
+    // price. A lookup failure charges full price.
     let offerGrantId: string | null = null;
     const isPass = plan.billing_interval === "weekly";
-    if (!useRecurringMandate && !isPass) {
+    if (!isPass) {
       try {
         const { data: offer } = await supabase.rpc("intel_offer_for_checkout", { p_user: user.id, p_sku: plan.sku });
         const o = Array.isArray(offer) ? offer[0] : offer;
@@ -256,9 +252,10 @@ Deno.serve(async (req: Request) => {
     };
 
     if (plan.kind === "subscription") {
-      // Only block if the user already has an ACTIVE or PENDING subscription of
-      // the same or higher tier. Abandoned 'created' checkouts never lock the
-      // user out of retrying, and Pro users can upgrade to Titan.
+      // Only block when the purchase would add nothing: a lower tier than the
+      // running plan, or a 7-day pass on top of any plan or pass. Buying the
+      // running tier again extends it (see razorpay-webhook), Pro users can
+      // upgrade to Titan, and abandoned 'created' checkouts never lock anyone out.
       const { data: live } = await supabase
         .from("subscriptions")
         .select("id, sku, tier, status, current_period_end")
@@ -271,7 +268,7 @@ Deno.serve(async (req: Request) => {
       if (plan.sku === "pro_trial_week") {
         const { data: eligible, error: eligErr } = await supabase.rpc("pro_trial_eligible", { p_user: user.id });
         if (eligErr || eligible !== true) {
-          return json({ error: "The ₹1 trial week is only for your first Pro week. The 7-day pass is ₹29." }, 409);
+          return json({ error: "The ₹1 trial week is only for your first Pro week. You can get Pro for 30 days instead." }, 409);
         }
       }
 
@@ -291,7 +288,7 @@ Deno.serve(async (req: Request) => {
         // second pass on top of the first.
         const sIsPass = s.sku === "pro_trial_week" || s.sku === "pro_week";
         if (sIsPass && !isPass) return false;
-        return notExpired && rank >= targetRank;
+        return notExpired && (isPass ? rank >= targetRank : rank > targetRank);
       });
 
       if (blocking) {
@@ -300,87 +297,7 @@ Deno.serve(async (req: Request) => {
         }, 409);
       }
 
-      // Optional recurring mandate path if explicitly requested
-      if (useRecurringMandate) {
-        const providerPlanId: string | null = usd
-          ? plan.razorpay_plan_id_usd
-          : plan.razorpay_plan_id;
-        if (!providerPlanId) {
-          return json(
-            { error: `That plan is not open for subscription in ${currency} yet.` },
-            409,
-          );
-        }
-
-        const rzpRes = await fetch("https://api.razorpay.com/v1/subscriptions", {
-          method: "POST",
-          headers: { Authorization: RZP_AUTH, "Content-Type": "application/json" },
-          body: JSON.stringify({
-            plan_id: providerPlanId,
-            total_count: TOTAL_COUNT[plan.billing_interval as string] ?? 12,
-            customer_notify: 1,
-            notes: {
-              user_id: user.id,
-              sku: plan.sku,
-              ...(resolvedEmail ? { email: resolvedEmail } : {}),
-              ...(resolvedName ? { name: resolvedName } : {}),
-              ...(resolvedPhone ? { phone: resolvedPhone } : {}),
-            },
-          }),
-        });
-        const rzp = await rzpRes.json().catch(() => ({}));
-        if (!rzpRes.ok || !rzp?.id) {
-          return json({ error: rzp?.error?.description ?? "Could not start the subscription." }, 502);
-        }
-
-        const orderInsert: Record<string, unknown> = {
-          user_id: user.id,
-          sku: plan.sku,
-          kind: "subscription",
-          provider_subscription_id: rzp.id,
-          amount_paise: amount,
-          currency,
-          status: "created",
-        };
-        if (resolvedPhone) orderInsert.customer_phone = resolvedPhone;
-        const { error: insErr } = await supabase.from("payment_orders").insert(orderInsert);
-        if (insErr && resolvedPhone) {
-          delete orderInsert.customer_phone;
-          await supabase.from("payment_orders").insert(orderInsert);
-        }
-
-        await supabase.from("subscriptions").insert({
-          user_id: user.id,
-          sku: plan.sku,
-          tier: plan.tier,
-          provider_subscription_id: rzp.id,
-          status: "created",
-        });
-
-        return json({
-          kind: "subscription",
-          keyId: RZP_KEY_ID,
-          subscriptionId: rzp.id,
-          title: plan.title,
-          currency,
-          amountPaise: amount,
-          prefill,
-          url: hosted
-            ? payUrl({
-                key: RZP_KEY_ID,
-                sub: rzp.id,
-                amount: String(amount),
-                currency,
-                title: plan.title,
-                email: resolvedEmail,
-                name: resolvedName,
-                contact: resolvedPhone,
-              })
-            : null,
-        });
-      }
-
-      // ── Default Subscription Checkout: 1-Tap Prepaid Order (/v1/orders) ────
+      // ── Prepaid order: paid once, never charged again by itself ────────────
       const receipt = `tt_${plan.sku}_${Date.now()}`;
       const rzpRes = await fetch("https://api.razorpay.com/v1/orders", {
         method: "POST",
