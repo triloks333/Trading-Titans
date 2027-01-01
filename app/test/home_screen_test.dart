@@ -102,6 +102,13 @@ void main() {
     });
   }
 
+  testWidgets('no tour steps are built once the tour was seen', (tester) async {
+    // A tour step reads its own context a frame after it is created; building
+    // none when the tour won't run keeps that crash away (Sentry TRADING-TITANS-F).
+    await _pumpHome(tester);
+    expect(find.byType(Showcase), findsNothing);
+  });
+
   testWidgets('header bell opens Notifications', (tester) async {
     await _pumpHome(tester);
     await tester.tap(find.bySemanticsLabel('Notifications'));

@@ -10,6 +10,13 @@ class TitanShowcase extends StatelessWidget {
   final Widget child;
   final bool isLast;
 
+  /// Wraps [child] in a tour step only while the tour can run. A Showcase
+  /// registers itself on creation and, a frame later, reads its own context;
+  /// when the screen rebuilt or closed in between, that read crashed the app
+  /// (Sentry TRADING-TITANS-F). Leaving the tour out for people who have seen it
+  /// means most screens never create one.
+  final bool enabled;
+
   const TitanShowcase({
     super.key,
     required this.showcaseKey,
@@ -17,10 +24,12 @@ class TitanShowcase extends StatelessWidget {
     required this.description,
     required this.child,
     this.isLast = false,
+    this.enabled = true,
   });
 
   @override
   Widget build(BuildContext context) {
+    if (!enabled) return child;
     return Showcase.withWidget(
       key: showcaseKey,
       targetShapeBorder: const RoundedRectangleBorder(
