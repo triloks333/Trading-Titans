@@ -39,12 +39,33 @@ class WhatsNewRelease {
 /// describes the version that is actually installed and works offline.
 const whatsNewReleases = <WhatsNewRelease>[
   WhatsNewRelease(
+    version: '2.1.8',
+    date: 'January 1, 2027',
+    headline: 'Every plan and top-up is under ₹100',
+    summary: 'Pro is now ₹59 and Titan is ₹99, each for 30 days. Top-ups are ₹29, ₹49, ₹79 and ₹99.',
+    image: 'assets/whats_new/2.1.8.webp',
+    clip: 'assets/whats_new/2.1.8-clip.webp',
+    improved: [
+      'Buy your plan again at any time: the new 30 days start when the current ones end',
+      'See the day your plan ends on the Plans & top-ups screen',
+      'Chats are now saved on your phone, so messages older than 30 days stay there to read',
+      'A New Year 2027 logo',
+    ],
+    fixed: [
+      'The first option chain you open no longer keeps loading forever',
+      'The glossary now gives the right NIFTY lot size: 65 units',
+      'The rating pop-up after a profit is easy to read in dark mode',
+      'Leaving Titans chat while it loads no longer crashes the app',
+      'Closing the screen during an email sign-in no longer crashes the app',
+      'Leaving Support tickets while they load no longer crashes the app',
+    ],
+  ),
+  WhatsNewRelease(
     version: '2.1.7',
     date: 'December 23, 2026',
     headline: 'Take a screenshot, share it right away',
     summary: 'Send it straight to Titans Room, a group, a friend or another app. Works on Android 14 and newer.',
     image: 'assets/whats_new/2.1.7.webp',
-    clip: 'assets/whats_new/2.1.7-clip.webp',
     improved: [
       'Opening a chat now clears its notifications from your phone',
       "What's New plays a longer video that covers all the recent updates",

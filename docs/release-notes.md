@@ -33,6 +33,23 @@ matters for people on 2.1.2 and older, whose installed app shows the blocking po
 
 ---
 
+## 2.1.8 (versionCode 78)
+
+Built on 2.1.7 (77). New plan and top-up screens without mentorship, and buying a running plan again adds 30 days (PR #84); chats saved on each phone (PR #79, adds sqflite); New Year 2027 logo and option chain fix (PR #86); crash fixes (PR #82, #83). No new permissions. Upload only after the payment server update. The live prices change on the server after this version is live, not with the upload. Optional update: the minimum version stays 2.1.5.
+
+### Play Store "What's new" (paste this)
+
+```
+• New prices: every plan and top-up is under ₹100
+• Buy your plan again any time: the new 30 days start when the current ones end
+• Chats are saved on your phone, so older messages stay there to read
+• A New Year 2027 logo
+• Fixed: the first option chain could keep loading forever
+• Fixed: crashes when leaving Titans chat, email sign-in or Support tickets while they load
+```
+
+---
+
 ## 2.1.7 (versionCode 77)
 
 Built on 2.1.6 (76). Share a screenshot to a chat or another app, Android 14 and newer (PR #76, adds share_plus); opening a chat clears its phone notifications (PR #75, server part live); a longer What's New video (PR #74). No new permissions. The 30-day chats change (PR #79) is not in this version. Optional update: leave the popup unarmed and the minimum version at 2.0.9.
