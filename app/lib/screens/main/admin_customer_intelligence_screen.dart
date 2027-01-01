@@ -25,6 +25,12 @@ class AdminCustomerIntelligenceScreen extends StatefulWidget {
 
 // ── Store ───────────────────────────────────────────────────────────────────
 
+/// The store and its problem count, reachable from tests.
+@visibleForTesting
+typedef AdminIntelStore = _Store;
+@visibleForTesting
+int problemButtonCount(AdminIntelStore s) => _buttonsIn(s).where((b) => _buttonProblem(s, b)).length;
+
 /// Shared live store for every tab and drill-down.
 class _Store extends ChangeNotifier {
   static const _cap = 10000;
@@ -39,9 +45,38 @@ class _Store extends ChangeNotifier {
   Map<String, dynamic>? overview, offers;
   DateTime? updatedAt;
 
+  /// Metrics per user, parsed once when they arrive, and their totals over all
+  /// users, added up once per change. Every tab reads these many times per
+  /// redraw; working them out on each read froze the app (Sentry
+  /// TRADING-TITANS-E).
+  final Map<String, Map<String, num>> _metrics = {};
+  Map<String, ({num sum, int users})>? _totals;
+
+  /// Live events arrive many times a second; the screen redraws at most this often.
+  static const redrawEvery = Duration(seconds: 1);
+  Timer? _redraw;
+
   void _touch() {
     updatedAt = DateTime.now();
-    notifyListeners();
+    _redrawSoon();
+  }
+
+  void _redrawSoon() {
+    // A load can finish after the screen closed.
+    if (_disposed) return;
+    _redraw ??= Timer(redrawEvery, () {
+      _redraw = null;
+      notifyListeners();
+    });
+  }
+
+  bool _disposed = false;
+
+  @override
+  void dispose() {
+    _disposed = true;
+    _redraw?.cancel();
+    super.dispose();
   }
 
   void loadEvents(List<Map<String, dynamic>> rows) {
@@ -61,7 +96,11 @@ class _Store extends ChangeNotifier {
   }
 
   void putState(Map<String, dynamic> row) {
-    states['${row['user_id']}'] = row;
+    final uid = '${row['user_id']}';
+    final m = row['metrics'];
+    states[uid] = row;
+    _metrics[uid] = m is Map ? {for (final e in m.entries) '${e.key}': _num(e.value)} : const {};
+    _totals = null;
     _touch();
   }
 
@@ -80,24 +119,35 @@ class _Store extends ChangeNotifier {
 
   void setNames(Map<String, String> m) {
     names.addAll(m);
-    notifyListeners();
+    _redrawSoon();
   }
 
   void setOverview(Map<String, dynamic>? o, Map<String, dynamic>? off) {
     if (o != null) overview = o;
     if (off != null) offers = off;
-    notifyListeners();
+    _redrawSoon();
   }
 
   String nameOf(String? uid) => uid == null ? 'anonymous' : (names[uid] ?? '${uid.substring(0, math.min(8, uid.length))}…');
 
-  Map<String, num> metricsOf(String uid) {
-    final m = states[uid]?['metrics'];
-    return m is Map ? {for (final e in m.entries) '${e.key}': _num(e.value)} : const {};
+  Map<String, num> metricsOf(String uid) => _metrics[uid] ?? const {};
+
+  /// Per metric: its total, and how many users have it above zero.
+  Map<String, ({num sum, int users})> get _allTotals {
+    final done = _totals;
+    if (done != null) return done;
+    final t = <String, ({num sum, int users})>{};
+    for (final m in _metrics.values) {
+      m.forEach((k, v) {
+        final was = t[k];
+        t[k] = (sum: (was?.sum ?? 0) + v, users: (was?.users ?? 0) + (v > 0 ? 1 : 0));
+      });
+    }
+    return _totals = t;
   }
 
-  num sum(String key) => states.keys.fold<num>(0, (a, u) => a + (metricsOf(u)[key] ?? 0));
-  int usersWith(String key) => states.keys.where((u) => (metricsOf(u)[key] ?? 0) > 0).length;
+  num sum(String key) => _allTotals[key]?.sum ?? 0;
+  int usersWith(String key) => _allTotals[key]?.users ?? 0;
   num avgOfUsers(String key) {
     final n = usersWith(key);
     return n == 0 ? 0 : sum(key) / n;
@@ -105,9 +155,8 @@ class _Store extends ChangeNotifier {
 
   /// Distinct entity ids in metric keys, e.g. `btn_<id>_clicks_7d` → id.
   Set<String> entities(String prefix, String suffix) => {
-        for (final u in states.keys)
-          for (final k in metricsOf(u).keys)
-            if (k.startsWith(prefix) && k.endsWith(suffix)) k.substring(prefix.length, k.length - suffix.length),
+        for (final k in _allTotals.keys)
+          if (k.startsWith(prefix) && k.endsWith(suffix)) k.substring(prefix.length, k.length - suffix.length),
       };
 
   Map<String, int> liveCount(String event, String prop) {
@@ -1693,9 +1742,8 @@ class _EntityDetail extends StatelessWidget {
       listenable: store,
       builder: (_, _) {
         final keys = <String>{
-          for (final u in store.states.keys)
-            for (final k in store.metricsOf(u).keys)
-              if (k.startsWith(prefix)) k,
+          for (final k in store._allTotals.keys)
+            if (k.startsWith(prefix)) k,
         }.toList()
           ..sort();
         final noun = switch (kind) { _Kind.screens => 'Screen', _Kind.buttons => 'Button', _Kind.symbols => 'Symbol' };

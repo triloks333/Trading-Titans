@@ -24,6 +24,39 @@ class _AdminPanelScreenState extends State<AdminPanelScreen> {
   static const _tabs = ['Broadcast', 'Rewards', 'Blog', 'Users', 'Intelligence'];
   late int _tab = widget.initialTab.clamp(0, _tabs.length - 1);
 
+  /// Tabs opened so far. The others are not built, so Intelligence does not
+  /// load and follow every user's activity while someone writes a broadcast.
+  late final _opened = {_tab};
+
+  /// One per entry in [_tabs], in the same order.
+  List<Widget> get _tools => [
+        const AdminRewardScreen(only: 1),
+        const AdminRewardScreen(only: 0),
+        const AdminBlogScreen(embedded: true),
+        Column(children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(AppSpacing.lg, AppSpacing.md, AppSpacing.lg, 0),
+            child: Material(
+              color: AppColors.pureWhite,
+              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(AppRadius.md), side: BorderSide(color: AppColors.birch)),
+              child: InkWell(
+                borderRadius: BorderRadius.circular(AppRadius.md),
+                onTap: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const WishlistModerationScreen())),
+                child: Padding(
+                  padding: const EdgeInsets.all(12),
+                  child: Row(children: [
+                    Expanded(child: Text('Wishlist moderation', style: AppText.bodyBold)),
+                    Icon(Icons.chevron_right_rounded, color: AppColors.ink4),
+                  ]),
+                ),
+              ),
+            ),
+          ),
+          const Expanded(child: AdminAnalyticsScreen(embedded: true)),
+        ]),
+        const AdminCustomerIntelligenceScreen(embedded: true),
+      ];
+
   @override
   Widget build(BuildContext context) {
     return Scaffold(
@@ -65,7 +98,10 @@ class _AdminPanelScreenState extends State<AdminPanelScreen> {
                     label: label,
                     excludeSemantics: true,
                     child: InkWell(
-                      onTap: () => setState(() => _tab = i),
+                      onTap: () => setState(() {
+                        _tab = i;
+                        _opened.add(i);
+                      }),
                       child: Container(
                         height: 44,
                         alignment: Alignment.center,
@@ -82,31 +118,7 @@ class _AdminPanelScreenState extends State<AdminPanelScreen> {
           // IndexedStack keeps each tool's half-filled form when switching tabs.
           Expanded(
             child: IndexedStack(index: _tab, children: [
-              const AdminRewardScreen(only: 1),
-              const AdminRewardScreen(only: 0),
-              const AdminBlogScreen(embedded: true),
-              Column(children: [
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(AppSpacing.lg, AppSpacing.md, AppSpacing.lg, 0),
-                  child: Material(
-                    color: AppColors.pureWhite,
-                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(AppRadius.md), side: BorderSide(color: AppColors.birch)),
-                    child: InkWell(
-                      borderRadius: BorderRadius.circular(AppRadius.md),
-                      onTap: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const WishlistModerationScreen())),
-                      child: Padding(
-                        padding: const EdgeInsets.all(12),
-                        child: Row(children: [
-                          Expanded(child: Text('Wishlist moderation', style: AppText.bodyBold)),
-                          Icon(Icons.chevron_right_rounded, color: AppColors.ink4),
-                        ]),
-                      ),
-                    ),
-                  ),
-                ),
-                const Expanded(child: AdminAnalyticsScreen(embedded: true)),
-              ]),
-              const AdminCustomerIntelligenceScreen(embedded: true),
+              for (final (i, tool) in _tools.indexed) _opened.contains(i) ? tool : const SizedBox.shrink(),
             ]),
           ),
         ]),
