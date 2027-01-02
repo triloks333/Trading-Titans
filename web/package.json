@@ -10,7 +10,8 @@
     "typecheck": "tsc -b --noEmit",
     "check:charges": "node --experimental-strip-types --no-warnings src/lib/charges.check.ts",
     "check:positions": "node --experimental-strip-types --no-warnings src/lib/positions.check.ts",
-    "check": "npm run check:charges && npm run check:positions"
+    "check:plans": "node src/pages/Plans.check.mjs",
+    "check": "npm run check:charges && npm run check:positions && npm run check:plans"
   },
   "dependencies": {
     "@supabase/supabase-js": "2.58.0",

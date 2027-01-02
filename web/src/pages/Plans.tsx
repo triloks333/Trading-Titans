@@ -197,15 +197,15 @@ export function Plans() {
   }
 
   const all = plans.data ?? []
+  // Yearly plans can be off sale; then there is nothing to toggle. Must stay above
+  // `subscriptions`, whose filter reads it straight away.
+  const hasAnnual = all.some((p) => p.billing_interval === 'annual')
   const subscriptions = all
     .filter((p) => p.kind === 'subscription' && p.billing_interval === (hasAnnual ? interval : 'monthly'))
     .sort((a, b) => a.price_paise - b.price_paise)
   const topups = all
     .filter((p) => p.kind === 'one_time')
     .sort((a, b) => a.price_paise - b.price_paise)
-
-  // Yearly plans can be off sale; then there is nothing to toggle.
-  const hasAnnual = all.some((p) => p.billing_interval === 'annual')
 
   // Annual vs monthly, computed rather than asserted, so a price change in the
   // database cannot leave a stale "save 33%" on the page. Computed in the billing
